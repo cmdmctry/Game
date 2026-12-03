@@ -790,7 +790,7 @@ class Game:
                             pass
                     elif e.key == pygame.K_e:
                         self.ui_open = "inv" if not self.ui_open else None
-                    elif e.key == pygame.K_F and self.ui_open == "craft":
+                    elif e.key == pygame.K_f and self.ui_open == "craft":
                         self.smelt_once()
                     elif e.key == pygame.K_q:
                         healed = self.player.eat()
