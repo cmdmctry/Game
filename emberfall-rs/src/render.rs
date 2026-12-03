@@ -430,9 +430,27 @@ impl Renderer {
         self.canvas.present();
     }
 
+    /// Draw a small filled square (hotbar stack icons).
+    pub fn swatch(&mut self, x: i32, y: i32, s: u32, col: ColorRGB) {
+        self.rect_fill(x, y, s, s, col);
+        self.rect_stroke(x, y, s, s, ColorRGB { r: 0, g: 0, b: 0 });
+    }
+
     pub fn clear(&mut self, col: ColorRGB) {
         self.canvas.set_draw_color(sdl2::pixels::Color::RGB(col.r, col.g, col.b));
         let _ = self.canvas.clear();
+    }
+
+    pub fn set_alpha(&mut self, col: ColorRGB, a: u8) {
+        self.canvas.set_draw_color(sdl2::pixels::Color::RGBA(col.r, col.g, col.b, a));
+    }
+
+    /// Full-window translucent overlay (hurt vignette / menu dimming) — the
+    /// Python build blitted per-pixel alpha surfaces; SDL's draw blend mode
+    /// does it in one call.
+    pub fn overlay(&mut self, col: ColorRGB, a: u8) {
+        self.set_alpha(col, a);
+        let _ = self.canvas.fill_rect(Rect::new(0, 0, self.win_w as i32, self.win_h as i32));
     }
 }
 

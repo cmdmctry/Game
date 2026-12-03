@@ -52,6 +52,8 @@ pub struct Player {
     /// (x, y, z, progress seconds) of the block currently being mined.
     pub mining: Option<(i32, i32, i32, f32)>,
     pub step_dist: f32,
+    /// Head-bob phase (port of `player.bob`).
+    pub bob: f32,
     peak_y: f32,
     hazard_acc: f32,
 }
@@ -69,6 +71,7 @@ impl Player {
             sel: 0,
             mining: None,
             step_dist: 0.0,
+            bob: 0.0,
             peak_y: y,
             hazard_acc: 0.0,
         };
@@ -82,6 +85,16 @@ impl Player {
         (self.x, self.y + EYE, self.z)
     }
 
+    /// Eye position including head bob — used only for the camera, never for
+    /// raycasts (port of `player.cam`).
+    pub fn cam_eye(&self, bobbing: bool) -> (f32, f32, f32) {
+        let mut ey = self.y + EYE;
+        if bobbing && self.on_ground {
+            ey += (self.bob * 9.0).sin() * 0.045;
+        }
+        (self.x, ey, self.z)
+    }
+
     pub fn forward(&self) -> (f32, f32, f32) {
         let (cp, sp) = (self.pitch.cos(), self.pitch.sin());
         let (sy, cy) = (self.yaw.sin(), self.yaw.cos());
@@ -90,6 +103,16 @@ impl Player {
 
     pub fn held(&self) -> Option<&Stack> {
         self.inv.get(inv::HOTBAR + self.sel).and_then(|s| s.as_ref())
+    }
+
+    /// Consume one item from the selected hotbar slot; clears it at zero.
+    pub fn consume_held(&mut self) {
+        if let Some(s) = self.held_mut() {
+            s.n = s.n.saturating_sub(1);
+            if s.n == 0 {
+                self.inv[inv::HOTBAR + self.sel] = None;
+            }
+        }
     }
 
     pub fn held_mut(&mut self) -> Option<&mut Stack> {
@@ -226,9 +249,13 @@ impl Player {
             }
             self.peak_y = self.y;
         }
-        // footsteps distance
-        let hdist = (self.vx * self.vx + self.vz * self.vz).sqrt() * dt;
+        // footsteps distance + head bob phase (port of player.py)
+        let hv = (self.vx * self.vx + self.vz * self.vz).sqrt();
+        let hdist = hv * dt;
         self.step_dist += hdist;
+        if hv > 0.1 {
+            self.bob += dt * hv / speed.max(0.1);
+        }
         // hazards
         let head = w.get(self.x.floor() as i32, (self.y + EYE).floor() as i32, self.z.floor() as i32);
         let feet = w.get(self.x.floor() as i32, self.y.floor() as i32, self.z.floor() as i32);

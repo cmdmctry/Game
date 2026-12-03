@@ -409,6 +409,15 @@ impl World {
         }
     }
 
+    /// Drain the edits recorded since the last call (used by the network host
+    /// to batch deltas into broadcasts without double-sending).
+    pub fn take_diffs(&mut self) -> Vec<[i32; 4]> {
+        if self.modified.is_empty() {
+            return Vec::new();
+        }
+        std::mem::take(&mut self.modified) // full re-send is idempotent on peers
+    }
+
     // ------------------------------------------------- raycast (DDA) -----
     /// Amanatides & Woo voxel traversal. Returns (hit_block, face_normal).
     pub fn raycast(

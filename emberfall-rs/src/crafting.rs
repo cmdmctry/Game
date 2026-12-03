@@ -231,6 +231,29 @@ pub fn grants_heart_gem(q: &Quest) -> bool {
     q.reward.iter().any(|(k, _)| *k == "item:gem")
 }
 
+/// Recipes craftable given nearby stations (port of `recipes_for`): station-
+/// gated recipes are hidden until the player stands near a crafting table.
+pub fn recipes_for(table: bool, _furnace: bool) -> Vec<&'static Recipe> {
+    RECIPES.iter().filter(|r| !r.table || table).collect()
+}
+
+/// Stable quest-stat key matching the Python `bump()` strings exactly, so v3
+/// saves carry quest progress over intact.
+pub fn stat_key(s: &Stat) -> String {
+    match s {
+        Stat::Logs => "logs".into(),
+        Stat::Mined => "mined".into(),
+        Stat::Placed => "placed".into(),
+        Stat::Kills => "kills".into(),
+        Stat::Craft(id) => format!("craft_{id}"),
+        Stat::SmeltItem(k) => format!("smelt_{}", k.trim_start_matches("item:")),
+        Stat::PlaceBlock(b) => format!("place_block:{b}"),
+        Stat::MineItem(k) => format!("mine_item:{}", k.trim_start_matches("item:")),
+        Stat::KillKind(k) => format!("kill_{k}"),
+        Stat::Biome(b) => (*b).to_string(),
+    }
+}
+
 /// Deterministic display of required materials for UI lines.
 pub fn inputs_label(r: &Recipe) -> String {
     r.inputs
