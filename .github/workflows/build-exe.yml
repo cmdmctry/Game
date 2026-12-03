@@ -1,0 +1,55 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: emberfall
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install pygame-ce numpy pyinstaller
+      - name: Build exe
+        run: >
+          pyinstaller --clean --noconfirm --windowed --name EMBERFALL
+          --onedir --collect-submodules ember game.py
+      - name: Zip result
+        run: Compress-Archive -Path dist/EMBERFALL/* -DestinationPath EMBERFALL-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EMBERFALL-windows
+          path: emberfall/EMBERFALL-windows.zip
+
+  build-linux:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: emberfall
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          sudo apt-get update && sudo apt-get install -y libsdl2-dev
+          python -m pip install --upgrade pip
+          pip install pygame-ce numpy pyinstaller
+      - run: >
+          pyinstaller --clean --noconfirm --windowed --name EMBERFALL
+          --onedir --collect-submodules ember game.py
+      - run: tar czf EMBERFALL-linux.tar.gz -C dist/EMBERFALL .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EMBERFALL-linux
+          path: emberfall/EMBERFALL-linux.tar.gz
