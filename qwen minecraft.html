@@ -777,8 +777,11 @@ function buildArt(){
   /* Atlas sized from the real tile count (was hard-coded 128x64 = 32 slots while only 28
      tiles existed, and every t[] index was shifted past its tile → transparent/wrong faces). */
   const ACOLS=8,AROWS=Math.max(4,Math.ceil(T.length/ACOLS)),AW=ACOLS*16,AH=AROWS*16;
-  const atlas=mkC(AW,AH),ax=atlas.getContext('2d');ax.imageSmoothingEnabled=false;
-  T.forEach((c,i)=>ax.drawImage(c,(i%ACOLS)*16,Math.floor(i/ACOLS)*16));ART.atlas=atlas;ART.aw=AW;ART.ah=AH;
+  /* Pad to a square power-of-two canvas (512): non-POT canvases silently lose mipmapping in
+     WebGL1, which made far-away block faces shimmer and read as 'not loading'. */
+  const APOT=Math.max(64,(1<<Math.ceil(Math.log2(Math.max(AW,AH)))));
+  const atlas=mkC(APOT,APOT),ax=atlas.getContext('2d');ax.imageSmoothingEnabled=false;
+  T.forEach((c,i)=>ax.drawImage(c,(i%ACOLS)*16,Math.floor(i/ACOLS)*16));ART.atlas=atlas;ART.aw=APOT;ART.ah=APOT;ART.grid=ACOLS;
   T.forEach((c,i)=>{const d=c.getContext('2d').getImageData(0,0,16,16).data;let r=0,g=0,b=0,n=0;for(let j=0;j<d.length;j+=4){if(d[j+3]>100){r+=d[j];g+=d[j+1];b+=d[j+2];n++;}}n=n||1;ART.avg[i]=[r/n/255,g/n/255,b/n/255];});
   const pickRows=["....hHHHHHh.....","...hHHHHHHHh....","..hHH.....HHh...","..hH.......Hh...","..h....Ss...h...",".......Ss.......","......Ss........","......Ss........",".....Ss.........",".....Ss.........","....Ss..........","....Ss..........","...Ss...........","...Ss...........","..Ss............","................"];
   const sprites={};
@@ -905,6 +908,11 @@ sfx(name,a){if(!this.ready)return;switch(name){
 
 /* ---------------- world ---------------- */
 const W={chunks:new Map(),edits:new Map(),lights:new Map(),pos:null,genQ:[],meshQ:new Set(),radius:5,center:{x:0,z:0}};
+/* heightAt/biomeAt are pure functions of (x,z,G.seed): memoize them. Chunk gen, meshing,
+   minimap and mob AI hammered these with ~24 hash lookups per call — the cache removes the
+   single biggest CPU cost in the game. Cleared whenever G.seed changes. */
+const HCache=new Map(),BCache=new Map();
+function clearHCache(){HCache.clear();BCache.clear();}
 function hash2(x,z,s){let h=Math.imul(x,374761393)+Math.imul(z,668265263)+Math.imul(G.seed^(s||0),974634211);h=Math.imul(h^(h>>>13),1274126177);return (h^(h>>>16))>>>0;}
 function hash3(x,y,z,s){let h=Math.imul(x,374761393)+Math.imul(y,2246822519)+Math.imul(z,668265263)+Math.imul(G.seed^(s||0),974634211);h=Math.imul(h^(h>>>13),1274126177);return (h^(h>>>16))>>>0;}
 function vn2(x,z,s){const xi=Math.floor(x),zi=Math.floor(z),xf=x-xi,zf=z-zi,u=xf*xf*(3-2*xf),v=zf*zf*(3-2*zf);
@@ -915,10 +923,16 @@ function vn3(x,y,z,s){const xi=Math.floor(x),yi=Math.floor(y),zi=Math.floor(z),x
   const u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf),w=zf*zf*(3-2*zf);
   function h(i,j,k){return (hash3(xi+i,yi+j,zi+k,s)&1023)/1023;}
   return lerp(lerp(lerp(h(0,0,0),h(1,0,0),u),lerp(h(0,1,0),h(1,1,0),u),v),lerp(lerp(h(0,0,1),h(1,0,1),u),lerp(h(0,1,1),h(1,1,1),u),v),w)*2-1;}
-function heightAt(x,z){const e=fbm2(x*.0065,z*.0065,4,0),m=fbm2(x*.0021+533,z*.0021-911,3,9),mt=Math.max(0,m-.15)*2.2;
-  return clamp(Math.floor(24+e*9+mt*(14+fbm2(x*.02,z*.02,2,31)*6)),4,H-9);}
-function biomeAt(x,z,h){const temp=fbm2(x*.0016+777,z*.0016+31,2,51)-(h-24)*.012,moist=fbm2(x*.0019-401,z*.0019+613,2,77);
-  if(temp<-.28)return'snow';if(temp>.3&&moist<.05)return'desert';return moist>.08?'forest':'plains';}
+function heightAt(x,z){const ck=x+','+z,hc=HCache.get(ck);if(hc!==undefined)return hc;
+  const e=fbm2(x*.0065,z*.0065,4,0),m=fbm2(x*.0021+533,z*.0021-911,3,9),mt=Math.max(0,m-.15)*2.2;
+  const h=clamp(Math.floor(24+e*9+mt*(14+fbm2(x*.02,z*.02,2,31)*6)),4,H-9);
+  if(HCache.size>60000)HCache.clear(); /* bounded: a full clear is cheap vs unbounded memory */
+  HCache.set(ck,h);return h;}
+function biomeAt(x,z,h){const ck=x+','+z,bc=BCache.get(ck);if(bc!==undefined)return bc;
+  const temp=fbm2(x*.0016+777,z*.0016+31,2,51)-(h-24)*.012,moist=fbm2(x*.0019-401,z*.0019+613,2,77);
+  const b=temp<-.28?'snow':temp>.3&&moist<.05?'desert':moist>.08?'forest':'plains';
+  if(BCache.size>60000)BCache.clear();
+  BCache.set(ck,b);return b;}
 function treeAt(x,z){const h=heightAt(x,z);if(h<=SEA+1)return null;const b=biomeAt(x,z,h),r=hash2(x,z,777);
   if(W.pos){for(const k of['camp','odo','beacon']){const p=W.pos[k];if(Math.abs(x-p.x)<7&&Math.abs(z-p.z)<7)return null;}
     for(const p of W.pos.ruins)if(Math.abs(x-p.x)<5&&Math.abs(z-p.z)<5)return null;}
@@ -947,7 +961,11 @@ function setBlock(x,y,z,id,byPlayer,remote){if(y<1||y>=H)return false;const c=ch
   const idx=(x&15)+(z&15)*16+y*256,old=c.data[idx];if(old===id)return false;c.data[idx]=id;
   if(B[old]&&B[old].light)W.lights.delete(lightKey(x,y,z));if(B[id]&&B[id].light)W.lights.set(lightKey(x,y,z),{x,y,z,type:B[id].light,id});
   if(byPlayer){const k=wkey(x>>4,z>>4);let m=W.edits.get(k);if(!m){m=new Map();W.edits.set(k,m);}m.set(idx,id);}
-  let top=0;for(let yy=H-1;yy>=0;yy--){const b=c.data[(x&15)+(z&15)*16+yy*256];if(b&&B[b].solid){top=yy;break;}}c.hmap[(x&15)+(z&15)*16]=top;
+  const hi=(x&15)+(z&15)*16,wasTop=c.hmap[hi];let top=0;
+  if(B[id]&&B[id].solid){top=y;} /* placed a solid block */
+  else if(y!==wasTop){top=wasTop;} /* edited below/above the surface: surface unchanged */
+  else{for(let yy=H-1;yy>=0;yy--){const b=c.data[(x&15)+(z&15)*16+yy*256];if(b&&B[b].solid){top=yy;break;}}} /* broke the surface block: rescan only then */
+  c.hmap[hi]=top;
   const lc=(B[old]&&B[old].light)||(B[id]&&B[id].light);
   for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
     if(!lc&&dx&&dz)continue;
@@ -1023,8 +1041,9 @@ const AO_L=[.5,.7,.85,1];
 /* Half-texel inset prevents atlas bleeding; UVs derive from the real atlas size (ART.aw/ah)
      so tiles never sample past the canvas edge (which read as transparent black). */
 function tileUV(i){i|=0;if(!(i>=0))i=0;if(i>=TILE_COUNT)i%=TILE_COUNT; /* never sample empty atlas slots */
-  const col=i%8,row=Math.floor(i/8),aw=ART.aw||128,ah=ART.ah||64;
-  return[(col*16+.5)/aw,1-((row+1)*16-.5)/ah,((col+1)*16-.5)/aw,1-(row*16+.5)/ah];}
+  const g=ART.grid||8,ts=16*(ART.aw||512)/(g*16),aw=ART.aw||512,ah=ART.ah||512,h=ts*.5; /* half-texel inset */
+  const col=i%g,row=Math.floor(i/g);
+  return[(col*ts+h)/aw,1-((row+1)*ts-h)/ah,((col+1)*ts-h)/aw,1-(row*ts+h)/ah];}
 function buildChunkMesh(ch){
   const{cx,cz,data,hmap}=ch,x0=cx*16,z0=cz*16,nb={};
   for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){if(!dx&&!dz)continue;nb[dx+','+dz]=W.chunks.get(wkey(cx+dx,cz+dz));}
@@ -1167,7 +1186,11 @@ function init3D(){
   R.clouds=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial({color:0xffffff,transparent:true,opacity:.78}),26);
   R.clouds.frustumCulled=false;R.scene.add(R.clouds);
   const cr=mulberry32(7);for(let i=0;i<26;i++)R.cloudData.push({x:cr()*320-160,z:cr()*320-160,s:10+cr()*16,d:6+cr()*10,sp:.6+cr()*.8});
-  const atlasTex=new THREE.CanvasTexture(ART.atlas);atlasTex.magFilter=THREE.NearestFilter;atlasTex.minFilter=THREE.NearestFilter;atlasTex.generateMipmaps=false;
+  const atlasTex=new THREE.CanvasTexture(ART.atlas);atlasTex.magFilter=THREE.NearestFilter;
+  /* POT atlas → real mipmaps are available: kills distance aliasing without going blurry up close */
+  atlasTex.minFilter=THREE.NearestMipmapLinearFilter;atlasTex.generateMipmaps=true;
+  if(atlasTex.anisotropy!==undefined)atlasTex.anisotropy=Math.min(4,R.renderer.capabilities.getMaxAnisotropy());
+  atlasTex.wrapS=atlasTex.wrapT=THREE.ClampToEdgeWrapping; /* never tile/wrap outside real tiles */
   if('colorSpace'in atlasTex)atlasTex.colorSpace=THREE.SRGBColorSpace; /* correct gamma for canvas art */
   R.matO=new THREE.MeshLambertMaterial({map:atlasTex,vertexColors:true});
   /* alphaTest alone discarded leaf/torch/bush pixels that fell under the threshold → whole
@@ -1209,13 +1232,18 @@ function buildPlayerModel(){const g=new THREE.Group();
   vox(head,.08,.08,.02,-.1,.12,-.21,0x2a2018);vox(head,.08,.08,.02,.1,.12,-.21,0x2a2018);g.add(head);
   g.userData={legL,legR,armL,armR,head};return g;}
 function applyQuality(){if(!R.renderer)return;const dpr=window.devicePixelRatio||1;
-  R.renderer.setPixelRatio([Math.min(dpr,1)*.8,Math.min(dpr,1.5),Math.min(dpr,2)][S.quality]);
+  /* Perf fix: the old tiers pushed up to 2x device pixels and recompiled every material
+     each call — a guaranteed stutter on hi-dpi screens. Cap at 1.5x max, 1x default. */
+  R.renderer.setPixelRatio([Math.min(dpr,.75),Math.min(dpr,1),Math.min(dpr,1.5)][S.quality]);
   R.renderer.setSize(innerWidth,innerHeight);
   R.renderer.shadowMap.enabled=S.quality>0;R.sun.castShadow=S.quality>0;
   const size=S.quality===2?2048:1024;
   if(R.sun.shadow.mapSize.x!==size){R.sun.shadow.mapSize.set(size,size);if(R.sun.shadow.map){R.sun.shadow.map.dispose();R.sun.shadow.map=null;}}
-  R.scene.traverse(o=>{if(o.material)o.material.needsUpdate=true;});P.cap=[110,190,240][S.quality];}
-function resize3D(){if(!R.renderer)return;R.camera.aspect=innerWidth/innerHeight;R.camera.updateProjectionMatrix();applyQuality();setupHudCanvases();}
+  P.cap=[110,190,240][S.quality];} /* no scene-wide needsUpdate: it forced a shader recompile of every chunk mesh on each change */
+let resizeT=null;
+function resize3D(){if(!R.renderer)return;
+  clearTimeout(resizeT);resizeT=setTimeout(()=>{ /* debounce: raw per-event quality rebuilds made dragging the window hitch hard */
+    R.camera.aspect=innerWidth/innerHeight;R.camera.updateProjectionMatrix();applyQuality();setupHudCanvases();},150);}
 
 /* ---------------- particles ---------------- */
 const P={mesh:null,list:[],cap:240,dummy:null};
@@ -1952,7 +1980,7 @@ function resetWorld(seedText){
   BOSS=null;G.bossSpawned=false;$('bossbar').classList.add('hidden');
   if(MP.peers.size){MP.peers.forEach(mpFreePeer);MP.peers.clear();}
   if(MP.chat.length){MP.chat.length=0;}renderMpChat();syncMpUI();
-  G.seedText=String(seedText||randomSeed()).slice(0,24);G.seed=xmur3(G.seedText)();
+  G.seedText=String(seedText||randomSeed()).slice(0,24);G.seed=xmur3(G.seedText)();clearHCache();/* height/biome caches are seed-pure — must drop on new world */
   G.day=1;G.t=.06;G.playtime=0;G.objIdx=0;G.counters={};G.flags={};G.stats={mined:0,placed:0,felled:0,dist:0};G.hints={};
   findPositions();spawnNPCs();MM.cache=null;MAP.terrain=null;MAP.needs=true;
   W.center.x=W.pos.camp.x;W.center.z=W.pos.camp.z;R.beam.visible=R.beam2.visible=false;}
@@ -2139,7 +2167,7 @@ function frame(now){requestAnimationFrame(frame);
     PL.pos.x=c.x+2.5;PL.pos.y=c.y+1;PL.pos.z=c.z-1.5;
     updateTime(dt*.25);const fire=updateLightPool(dt);
     A.update(dt,{night:isNight(),glide:false,boss:false,fire,playing:false});
-    pUpdate(dt);updateEnts(dt);applySky();R.renderer.render(R.scene,R.camera);return;}
+    pUpdate(dt);applySky();R.renderer.render(R.scene,R.camera);return;} /* NPCs are hidden on the title screen — skip their AI entirely */
   if(simActive){G.playtime+=dt;acc+=dt;let steps=0;
     while(acc>=STEP&&steps<5){physStep(STEP);acc-=STEP;steps++;}if(steps===5)acc=0;
     updateTime(dt);updateEnts(dt);updateDrops(dt);spawnManager(dt);
@@ -2148,12 +2176,11 @@ function frame(now){requestAnimationFrame(frame);
     if(fpsEMA<28){G.lowFpsT+=dt;if(G.lowFpsT>6&&S.quality>0&&G.autoQual<2){G.autoQual++;G.lowFpsT=0;S.quality--;applyQuality();syncSettingsUI();saveSettings();
       toast('Performance guard','Quality lowered to keep things smooth. Adjust it in Pause.',null);}}else G.lowFpsT=Math.max(0,G.lowFpsT-dt);
     hudT-=dt;perfT-=dt;if(MP.on){mpPublish(now);mpUpdatePeers(dt);}
-    $('stamina-fill').style.width=PL.stam+'%';$('dash-pip').classList.toggle('ready',PL.dashCd<=0);$('dash-fill').style.height=((1-PL.dashCd/2)*100)+'%';
+    if(perfT<=0){perfT=.5;$('stamina-fill').style.width=PL.stam+'%';$('dash-pip').classList.toggle('ready',PL.dashCd<=0);$('dash-fill').style.height=((1-PL.dashCd/2)*100)+'%';}
     $('lowhp').style.opacity=PL.hp<=6?.35+Math.sin(now*.006)*.18:0;
-    if(perfT<=0){perfT=.5;$('fps').textContent=Math.round(fpsEMA);$('coords').textContent=Math.floor(PL.pos.x)+', '+Math.floor(PL.pos.z);
+    if(perfT<=0){$('fps').textContent=Math.round(fpsEMA);$('coords').textContent=Math.floor(PL.pos.x)+', '+Math.floor(PL.pos.z);
       $('day-num').textContent='Day '+G.day;const t=G.t;$('time-label').textContent=t<.04?'Dawn':t<.2?'Morning':t<.3?'Midday':t<.46?'Afternoon':t<.54?'Dusk':'Night';}
-    if(hudT<=0){hudT=.25;drawMinimap();drawClock();mpUpdatePeersUI();if(G.modal==='map')for(const b of $('map-ways').children)b._upd&&b._upd();}
-    drawCompass();
+    if(hudT<=0){hudT=.25;drawMinimap();drawClock();mpUpdatePeersUI();drawCompass();if(G.modal==='map')for(const b of $('map-ways').children)b._upd&&b._upd();}
   }else{A.update(dt,{night:isNight(),glide:false,boss:!!BOSS,fire:false,playing:false});
     if(G.modal==='dialogue')updateDialogue(dt);pUpdate(dt*.3);}
   if(G.modal==='map')drawWorldMap();
@@ -2170,7 +2197,7 @@ function drawLoadFlame(now){const x=$('load-flame').getContext('2d');x.clearRect
 /* ================= multiplayer (same-origin rooms via BroadcastChannel) ================= */
 /* MP lives on its own: state, transport and UI are namespaced here so the game core only
    talks to it through mpJoin/mpLeave/mpPublish/mpUpdatePeers/mpBroadcastBlock/mpFX. */
-const MP={on:false,rid:null,pid:null,name:'wanderer',ch:null,peers:new Map(),lastPub:0,lastChat:0,rcv:{n:0,t:0},chat:[],view:false,joinArmed:false};
+const MP={on:false,rid:null,pid:null,name:'wanderer',ch:null,peers:new Map(),lastPub:0,lastChat:0,rcv:{n:0,t:0},blk:{n:0,t:0},chat:[],view:false,joinArmed:false};
 const MP_TTL=9000,MP_MAXPEERS=8,MP_RATE=40,MP_CHAT_CD=700;
 (function(){let s='';for(let i=0;i<16;i++)s+='abcdefghijklmnopqrstuvwxyz0123456789'[irnd(36)];MP.pid=s;})();
 function mpColor(name){let h=0;for(let i=0;i<name.length;i++)h=Math.imul(31,h+name.charCodeAt(i))|0;return 'hsl('+((h>>>1)%360)+' 78% 62%)';}
@@ -2236,11 +2263,17 @@ function mpHandle(d){switch(d.t){
   case 'block':{if(!Array.isArray(d.b)||d.b.length!==4||!d.b.every(v=>typeof v==='number'&&isFinite(v)))return;
     const[x,y,z,id]=d.b.map(v=>v|0);
     if(y<1||y>=H||id<0||id>=B.length||Math.abs(x)>1e6||Math.abs(z)>1e6)return;
-    if(Math.abs(x-PL.pos.x)>96||Math.abs(z-PL.pos.z)>96)return;
+    /* Only accept edits near the peer's own avatar — not the local player's position.
+       (A peer standing anywhere in the room can still edit there, which is intended.) */
+    const p=MP.peers.get(d.from);const rx=p?p.tx:PL.pos.x,rz=p?p.tz:PL.pos.z;
+    if(Math.abs(x-rx)>24||Math.abs(z-rz)>24)return;
+    /* Flood guard: cap world edits at 12/s per room or a spamming tab could remesh chunks nonstop. */
+    const bn=performance.now();if(bn-MP.blk.t>1000){MP.blk.t=bn;MP.blk.n=0;}
+    if(++MP.blk.n>12)return;
     setBlock(x,y,z,id,false,true);break;}
   case 'drop':{if(!Array.isArray(d.d)||d.d.length!==5||!d.d.every(v=>typeof v==='number'&&isFinite(v)))return;
     const[x,y,z,id,n]=d.d;
-    if(id<=0||id>=ITEMS.length||n<1||n>999||Math.abs(x-PL.pos.x)>96||Math.abs(z-PL.pos.z)>96||y<0||y>H)return;
+    if(id<=0||id>=ITEMS.length||n<1||n>99||Math.abs(x-PL.pos.x)>96||Math.abs(z-PL.pos.z)>96||y<0||y>H)return;
     spawnDrop(x,y,z,id,n);break;}
   case 'fx':{if(!Array.isArray(d.f)||d.f.length!==6||!d.f.every(v=>typeof v==='number'&&isFinite(v)))return;
     if(Math.abs(d.f[0]-PL.pos.x)>96||Math.abs(d.f[2]-PL.pos.z)>96)return;
