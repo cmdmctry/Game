@@ -836,7 +836,7 @@ function buildArt(){
 }
 
 /* ---------------- audio ---------------- */
-const A={ctx:null,master:null,lp:null,noiseBuf:null,ready:false,timers:{bird:0,cricket:0,fire:0},loops:{_,last:0},
+const A={ctx:null,master:null,lp:null,noiseBuf:null,ready:false,timers:{bird:0,cricket:0,fire:0},loops:{wind:null,glide:null,night:null,boss:null,_:0,last:0},
 init(){if(this.ready)return;try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
   this.ctx=new C();const c=this.ctx;
   this.master=c.createGain();this.master.gain.value=S.muted?0:S.vol/100*.9;
@@ -865,7 +865,7 @@ startLoops(){const c=this.ctx;
     o1.connect(fl);o2.connect(fl);fl.connect(g);g.connect(this.master);o1.start();o2.start();return g;};
   this.loops.night=drone(55,55.7);this.loops.boss=drone(41,62.3);},
 under(on){if(this.ready)this.lp.frequency.setTargetAtTime(on?750:19000,this.ctx.currentTime,.15);},
-sfxThrottled(name,a){const now=performance.now();const last=this.loops[name]||0;if(now-last<45)return;this.loops[name]=now;this.sfx(name,a);},
+sfxThrottled(name,a){const now=performance.now();const last=this.loops._[name]||0;if(now-last<45)return;(this.loops._)[name]=now;this.sfx(name,a);},
 update(dt,env){if(!this.ready)return;if(env.playing)this.resume();const t=this.ctx.currentTime;
   this.loops.wind.g.gain.setTargetAtTime((env.night?.05:.032)*(1+Math.sin(t*.4)*.35),t,.4);
   this.loops.glide.g.gain.setTargetAtTime(env.glide?.11:0,t,.1);
@@ -1900,7 +1900,7 @@ function openModal(name){if(G.state!=='playing'&&name!=='map')return;if(G.modal)
   if(name==='map'){MAP.cx=PL.pos.x;MAP.cz=PL.pos.z;MAP.needs=true;buildMapSide();$('map-seed').textContent='SEED '+G.seedText;}
   if(name==='pause'){updatePauseStats();syncSettingsUI();}A.sfxThrottled('ui');}
 function closeModal(silent){if(!G.modal)return;returnCarry();$('tooltip').classList.add('hidden');
-  $(SCREENS[G.modal]).classList.add('hidden');G.modal=null;if(!silent&&G.state==='playing'&&!IS_TOUCH)requestLock();}
+  $(SCREENS[G.modal]).classList.add('hidden');G.modal=null;if(!silent&&G.state==='playing'&&!IS_TOUCH&&!MP.view)requestLock();}
 function updatePauseStats(){$('pause-seed').textContent='SEED '+G.seedText+' · DAY '+G.day;
   $('stat-days').textContent=G.day;$('stat-time').textContent=fmtTime(G.playtime);$('stat-mined').textContent=G.stats.mined;
   $('stat-placed').textContent=G.stats.placed;$('stat-felled').textContent=G.stats.felled;$('stat-dist').textContent=Math.round(G.stats.dist)+'m';}
@@ -1950,8 +1950,8 @@ function resetWorld(seedText){
   for(let i=ENTS.length-1;i>=0;i--)removeEnt(ENTS[i]);
   for(const d of DROPS)R.scene.remove(d.spr);DROPS.length=0;P.list.length=0;P.mesh.count=0;
   BOSS=null;G.bossSpawned=false;$('bossbar').classList.add('hidden');
-  if(MP.peers.size){MP.peers.forEach(mpFreePeer);MP.peers.clear();mpUpdatePeers();}
-  if(MP.chat.length){MP.chat.length=0;renderMpChat();}
+  if(MP.peers.size){MP.peers.forEach(mpFreePeer);MP.peers.clear();}
+  if(MP.chat.length){MP.chat.length=0;}renderMpChat();syncMpUI();
   G.seedText=String(seedText||randomSeed()).slice(0,24);G.seed=xmur3(G.seedText)();
   G.day=1;G.t=.06;G.playtime=0;G.objIdx=0;G.counters={};G.flags={};G.stats={mined:0,placed:0,felled:0,dist:0};G.hints={};
   findPositions();spawnNPCs();MM.cache=null;MAP.terrain=null;MAP.needs=true;
@@ -1973,6 +1973,7 @@ function enterWorld(fromSave){const sv=fromSave?readSave():null,seed=sv?sv.seedT
     if(!sv){toast('Wren waves from the campfire','Press F to talk. The compass diamond guides you.',ART.urls[105]);
       showHint('move','<b>WASD</b> to move · mouse to look · <b>Space</b> to jump. Hold Space while falling to glide.',8000);}
     else toast('World restored','Day '+G.day+' · the fire never went out.',ART.urls[16]);
+    if(MP.joinArmed){MP.joinArmed=false;mpLeave(true);mpJoin(MP.rid);} /* re-handshake now that the world seed exists */
     saveGame(true);});}
 function quitToTitle(){saveGame(true);closeModal(true);exitLock();G.state='title';G.played=false;
   $('hud').classList.add('hidden');$('touch-ui').classList.add('hidden');$('lock-hint').classList.add('hidden');
@@ -2008,6 +2009,8 @@ function initInput(){
     const k=e.code;KEYS[k]=true;
     if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Tab'].includes(k))e.preventDefault();
     if(e.repeat)return;
+    if(MP.view)return; /* lobby screen owns the keyboard while open (its own handler handles Esc) */
+    if(k==='KeyT'&&MP.on&&G.state==='playing'&&!G.modal){e.preventDefault();showMpView(true);const ci=$('mp-chatin');if(ci)ci.focus();return;}
     if(k==='Escape'){if(G.modal)closeModal();else if(G.state==='playing')openModal('pause');return;}
     if(G.modal==='dialogue'&&(k==='KeyF'||k==='Enter'||k==='Space')){advanceDialogue();return;}
     if(G.modal){if(k==='KeyE'&&G.modal==='satchel')closeModal();else if(k==='KeyM'&&G.modal==='map')closeModal();
@@ -2030,10 +2033,11 @@ function initInput(){
         if(best){if(best.kind==='wren')openDialogue(best);else openModal('barter');}}break;
       default:if(/^Digit[1-9]$/.test(k))selectSlot(+k.slice(5)-1);}});
   document.addEventListener('keyup',e=>{KEYS[e.code]=false;
+    if(MP.view)return; /* lobby open: ignore key-release game toggles (stays in sync via blur reset) */
     switch(e.code){case 'KeyW':INPUT.f=0;break;case 'KeyS':INPUT.b=0;break;case 'KeyA':INPUT.l=0;break;case 'KeyD':INPUT.r=0;break;
       case 'Space':INPUT.jumpHeld=false;break;case 'ShiftLeft':case 'ShiftRight':INPUT.sprint=false;break;}});
-  window.addEventListener('blur',()=>{if(MP.panelOpen)toggleMpPanel(false);
-    for(const k in KEYS)KEYS[k]=false;INPUT.f=INPUT.b=INPUT.l=INPUT.r=0;INPUT.mine=INPUT.place=INPUT.jumpHeld=INPUT.sprint=false;
+  window.addEventListener('blur',()=>{if(MP.view)showMpView(false);
+    for(const k in KEYS)KEYS[k]=false;INPUT.f=INPUT.b=INPUT.l=INPUT.r=0;INPUT.mine=INPUT.place=INPUT.jumpHeld=INPUT.sprint=false;INPUT.jump=false;PL.glide=false;
     if(G.state==='playing'&&!G.modal&&!IS_TOUCH)openModal('pause');});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){saveGame(true);if(G.state==='playing'&&!G.modal)openModal('pause');}});
   window.addEventListener('beforeunload',()=>saveGame(true));
@@ -2191,6 +2195,8 @@ function mpMakeLabel(text,colorCss){const c=mkC(160,40),x=c.getContext('2d');x.f
   const tex=new THREE.CanvasTexture(c);if('colorSpace'in tex)tex.colorSpace=THREE.SRGBColorSpace;
   const spr=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthTest:false,fog:false}));spr.scale.set(1.6,.4,1);return spr;}
 function mpFreePeer(p){if(p.group){R.scene.remove(p.group);p.group.traverse(o=>{if(o.material)o.material.dispose();});}
+  if(p.label&&p.label.material){p.label.material.map=null;p.label.material.dispose();}
+  if(p.tex)p.tex.dispose();
   p.group=null;p.label=null;p.tex=null;}
 function mpRemovePeer(id){const p=MP.peers.get(id);if(!p)return;MP.peers.delete(id);mpFreePeer(p);syncMpCount();}
 function mpLeave(silent){if(!MP.on)return;try{MP.ch.postMessage({t:'bye',from:MP.pid});MP.ch.close();}catch(e){}
@@ -2208,14 +2214,15 @@ function mpJoin(key){key=String(key==null?'':key).trim().toUpperCase().replace(/
       for(const id of[...MP.peers.keys()])mpRemovePeer(id);
       toast('Room closed','Message flood detected — you were disconnected.',null);syncMpUI();return;}
     mpHandle(d);};
-  MP.ch.postMessage({t:'hello',from:MP.pid,nm:MP.name,seed:G.state==='playing'?G.seedText:$('seed-input').value.trim()||''});
+  MP.ch.postMessage({t:'hello',from:MP.pid,nm:MP.name,seed:(G.state==='playing'||G.state==='dead'||G.state==='win')?G.seedText:($('seed-input').value.trim().slice(0,24)||'')});
   if(G.state!=='playing')MP.joinArmed=true;
-  mpLog(MP.name,'joined the room · seed '+(G.state==='playing'?G.seedText:($('seed-input').value.trim()||'—')));
+  mpLog(MP.name,'joined the room · seed '+((G.state==='playing'||G.state==='dead'||G.state==='win')?G.seedText:($('seed-input').value.trim().slice(0,24)||'—')));
   toast('Joined room '+key,G.state==='playing'?'Press T to chat with the room.':'Set the matching seed, then Enter the World.',ART.urls[105]);syncMpUI();return true;}
 function mpHandle(d){switch(d.t){
-  case 'hello':{const seedIn=G.state==='playing'?G.seedText:(MP.rid?($('seed-input').value.trim()||''):'');
+  case 'hello':{const inWorld=G.state==='playing'||G.state==='dead'||G.state==='win';
+    const seedIn=inWorld?G.seedText:(MP.rid?($('seed-input').value.trim().slice(0,24)||''):'');
     if(seedIn&&typeof d.seed==='string'&&d.seed&&d.seed!==seedIn){MP.ch.postMessage({t:'reject',from:MP.pid,to:d.from});return;}
-    mpLog(mpSafeName(d.nm),'joined the room'+(d.seed?' · seed '+d.seed:''));
+    mpLog(mpSafeName(d.nm),'joined the room'+(d.seed?' · seed '+String(d.seed).slice(0,24):''));
     mpTouch(d.from,d.nm);const sel=INV.slots[INV.sel];
     MP.ch.postMessage({t:'state',from:MP.pid,nm:MP.name,seed:G.seedText,
       p:[PL.pos.x,PL.pos.y,PL.pos.z,PL.yaw],inv:sel?sel.id:0});break;}
@@ -2237,8 +2244,7 @@ function mpHandle(d){switch(d.t){
     spawnDrop(x,y,z,id,n);break;}
   case 'fx':{if(!Array.isArray(d.f)||d.f.length!==6||!d.f.every(v=>typeof v==='number'&&isFinite(v)))return;
     if(Math.abs(d.f[0]-PL.pos.x)>96||Math.abs(d.f[2]-PL.pos.z)>96)return;
-    const[x,y,z,r,g,b]=d.f;pBurst(x,y,z,[clamp(r,0,1),clamp(g,0,1),clamp(b,0,1)],4,2.5,.08);
-    if(typeof d.s==='string')A.sfxThrottled(d.s);break;}
+    const[x,y,z,r,g,b]=d.f;pBurst(x,y,z,[clamp(r,0,1),clamp(g,0,1),clamp(b,0,1)],4,2.5,.08);break;}
   case 'chat':{const txt=mpSafeChat(d.m);if(!txt)return;const nm=mpSafeName(d.nm);
     mpLog(nm,txt);renderMpChat();
     const p=MP.peers.get(d.from);if(p&&p.label)p.label.material.opacity=1;break;}}}
@@ -2301,7 +2307,7 @@ function renderMpChat(){const f=$('pickup-feed');if(!f)return;
 function syncMpUI(){const joined=MP.on,inGame=G.state==='playing';
   const bm=$('btn-mp');if(bm){bm.textContent=joined?'LEAVE ROOM':'ROOM';bm.classList.toggle('on',joined);}
   $('mp-leave').classList.toggle('hidden',!joined);$('mp-keyrow').classList.toggle('hidden',!joined);
-  $('mp-enterworld').classList.toggle('hidden',!(joined&&!inGame));
+  $('mp-enterworld').classList.toggle('hidden',!(joined&&G.state==='title'));
   $('mp-tiphint').classList.toggle('hidden',!inGame);
   if(joined)$('mp-keyval').textContent=MP.rid;
   const mm=$('multi-meta');if(mm)mm.textContent=joined?'in room '+MP.rid:'play with others · same browser';
@@ -2339,7 +2345,8 @@ function initMP(){try{MP.name=mpSafeName(localStorage.getItem('emberfall.mp.name
     const inp=$('mp-chatin');if(mpSendChat(inp.value)){inp.value='';}inp.focus();});
   document.addEventListener('keydown',e=>{if(!MP.view)return;
     if(e.key==='Escape'){e.preventDefault();showMpView(false);}});
-  window.addEventListener('pagehide',()=>{if(MP.on)try{MP.ch.postMessage({t:'bye',from:MP.pid});}catch(e){}});}
+  window.addEventListener('pagehide',()=>{if(MP.on)try{MP.ch.postMessage({t:'bye',from:MP.pid});}catch(e){}});
+  syncMpUI();}
 
 /* ---------------- boot ---------------- */
 function boot(){
