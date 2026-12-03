@@ -87,7 +87,7 @@ impl NetHost {
 
     /// Handle incoming datagrams; apply client dig/place actions authoritatively.
     /// Returns chat messages as (peer_name, text).
-    pub fn poll(&mut self, world: &World) -> Vec<(String, String)> {
+    pub fn poll(&mut self, world: &mut World) -> Vec<(String, String)> {
         let mut chats = Vec::new();
         for _ in 0..32 {
             match self.sock.recv_from(&mut self.buf) {
@@ -157,11 +157,12 @@ impl NetHost {
         chats
     }
 
-    fn apply_action(act: &Value, peer: &Peer, world: &World, pending: &mut Vec<[i32; 4]>) {
+    fn apply_action(act: &Value, peer: &Peer, world: &mut World, pending: &mut Vec<[i32; 4]>) {
         // ['dig',x,y,z] | ['place',x,y,z,bid]; anti-cheat reach ~10 blocks.
-        // The host validates the action against its authoritative world, then
-        // queues the resulting diff for broadcast to every other peer (the
-        // Python build had a desync bug where only *other* clients saw edits).
+        // The host validates the action against its authoritative world and
+        // applies it immediately, then queues the resulting diff for broadcast
+        // to every other peer (the Python build had a desync bug where only
+        // *other* clients saw edits — the host's own world never changed).
         let Some(arr) = act.as_array() else { return };
         let kind = arr.first().and_then(Value::as_str).unwrap_or("");
         let gi = |k: usize| arr.get(k).and_then(Value::as_i64).map(|v| v as i32);
@@ -175,14 +176,16 @@ impl NetHost {
         match kind {
             "dig" => {
                 let bid = world.get(x, y, z);
-                if bid != AIR && bid != BEDROCK {
+                if bid != AIR && bid != BEDROCK && world.set(x, y, z, AIR, true) {
                     pending.push([x, y, z, AIR as i32]);
                 }
             }
             "place" => {
                 let Some(bid) = gi(4) else { return };
                 if bid >= 0 && bid < 256 && block(bid as u8).is_some() && world.get(x, y, z) == AIR {
-                    pending.push([x, y, z, bid]);
+                    if world.set(x, y, z, bid as u8, true) {
+                        pending.push([x, y, z, bid]);
+                    }
                 }
             }
             _ => {}

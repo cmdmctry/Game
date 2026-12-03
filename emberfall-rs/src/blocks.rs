@@ -141,6 +141,9 @@ const fn mat(name: &'static str, color: [u8; 3]) -> ItemDef {
 }
 
 pub fn item(key: &str) -> Option<ItemDef> {
+    // Accept both bare ("stick") and namespaced ("item:stick") forms so every
+    // inventory/save/recipe key resolves consistently.
+    let key = key.strip_prefix("item:").unwrap_or(key);
     Some(match key {
         "stick" => mat("Stick", [150, 110, 60]),
         "coal" => mat("Coal", [40, 40, 44]),

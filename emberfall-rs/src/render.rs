@@ -409,6 +409,51 @@ impl Renderer {
         self.rect_stroke(x, y, s, s, ColorRGB { r: 0, g: 0, b: 0 });
     }
 
+    /// Filled rectangle honouring the current canvas draw color (which may
+    /// carry alpha — see `set_alpha`). Used for hearts / vignette-style fills.
+    pub fn fill_cur(&mut self, x: i32, y: i32, w: u32, h: u32) {
+        let _ = self.canvas.fill_rect(Rect::new(x, y, w, h));
+    }
+
+    /// Stroked rectangle honouring the current canvas draw color.
+    pub fn stroke_cur(&mut self, x: i32, y: i32, w: u32, h: u32) {
+        let _ = self.canvas.draw_rect(Rect::new(x, y, w, h));
+    }
+
+    /// Solid filled circle via scanlines (the previous stub drew nothing).
+    pub fn disc(&mut self, cx: f32, cy: f32, r: f32, col: ColorRGB) {
+        let r = r.max(1.0);
+        self.canvas.set_draw_color(sdl2::pixels::Color::RGB(col.r, col.g, col.b));
+        let y0 = (cy - r) as i32;
+        let y1 = (cy + r) as i32;
+        for py in y0..=y1 {
+            let dy = py as f32 - cy;
+            let d2 = r * r - dy * dy;
+            if d2 < 0.0 {
+                continue;
+            }
+            let half = d2.sqrt();
+            let _ = self.canvas
+                .fill_rect(Rect::new((cx - half) as i32, py, ((half * 2.0) as u32).max(1), 1));
+        }
+    }
+
+    /// The terrain slab cache key (`None` forces a re-grab next frame). Used
+    /// by the game loop to invalidate cached terrain after block edits.
+    pub fn slab_key(&self) -> Option<(i32, i32, u64)> {
+        self.slab.as_ref().map(|s| s.key)
+    }
+
+    /// Drop the cached slab so the next `render_terrain` re-reads the world.
+    pub fn invalidate_slab(&mut self) {
+        self.slab = None;
+    }
+
+    /// Borrow the window (for SDL EventContext creation in the game loop).
+    pub fn window(&self) -> &Window {
+        self.canvas.window()
+    }
+
     pub fn clear(&mut self, col: ColorRGB) {
         self.canvas.set_draw_color(sdl2::pixels::Color::RGB(col.r, col.g, col.b));
         let _ = self.canvas.clear();
