@@ -1081,7 +1081,7 @@ function init3D(){
   const cr=mulberry32(7);for(let i=0;i<26;i++)R.cloudData.push({x:cr()*320-160,z:cr()*320-160,s:10+cr()*16,d:6+cr()*10,sp:.6+cr()*.8});
   const atlasTex=new THREE.CanvasTexture(ART.atlas);atlasTex.magFilter=THREE.NearestFilter;atlasTex.minFilter=THREE.NearestFilter;atlasTex.generateMipmaps=false;
   R.matO=new THREE.MeshLambertMaterial({map:atlasTex,vertexColors:true});
-  R.matC=new THREE.MeshLambertMaterial({map:atlasTex,vertexColors:true,alphaTest:.45,side:THREE.DoubleSide});
+  R.matC=new THREE.MeshLambertMaterial({map:atlasTex,vertexColors:true,alphaTest:.4,depthWrite:true,side:THREE.DoubleSide});
   const wc=mkC(32,32);wc.getContext('2d').drawImage(ART.tiles[12],0,0,32,32);
   R.waterTex=new THREE.CanvasTexture(wc);R.waterTex.wrapS=R.waterTex.wrapT=THREE.RepeatWrapping;R.waterTex.magFilter=THREE.NearestFilter;R.waterTex.minFilter=THREE.NearestFilter;
   R.matW=new THREE.MeshLambertMaterial({map:R.waterTex,vertexColors:true,transparent:true,opacity:.72,depthWrite:false});
