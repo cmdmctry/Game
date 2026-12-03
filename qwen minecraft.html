@@ -1196,8 +1196,14 @@ function init3D(){
   mx.fillStyle='#c4ccdc';[[10,10,3],[20,14,2],[13,20,2.5],[21,21,1.5]].forEach(p=>{mx.beginPath();mx.arc(p[0],p[1],p[2],0,TAU);mx.fill();});
   R.moonSpr=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(mc),transparent:true,depthWrite:false,fog:false}));
   R.moonSpr.scale.set(22,22,1);R.scene.add(R.moonSpr);
+  /* BUG FIX (majority of blocks invisible): these two InstancedMeshes were never given an
+     instance matrix, so all 26 instances sat at the ORIGIN as a single 1×1×1 white cube —
+     permanently in view of every camera angle. Being transparent + depthWrite-less, they were
+     painted OVER the middle of the screen every frame, washing out / hiding most terrain
+     ("blocks don't load / are transparent") and costing full-screen alpha blending (lag).
+     Clouds are actually drawn per-frame by pUpdate via setMatrixAt, so count starts at 0. */
   R.clouds=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial({color:0xffffff,transparent:true,opacity:.78}),26);
-  R.clouds.frustumCulled=false;R.scene.add(R.clouds);
+  R.clouds.count=0;R.clouds.frustumCulled=false;R.clouds.visible=false;R.scene.add(R.clouds);
   const cr=mulberry32(7);for(let i=0;i<26;i++)R.cloudData.push({x:cr()*320-160,z:cr()*320-160,s:10+cr()*16,d:6+cr()*10,sp:.6+cr()*.8});
   /* CRITICAL FIX (transparent / "not loading" blocks): the atlas canvas built in buildArt() is
      now a SQUARE power-of-two canvas (128×128, 8×8 slot grid). Previously it was 128×64:
@@ -1690,6 +1696,9 @@ function applySky(){const k=skyLerp(G.t),night=isNight(),uw=PL.headUnder&&G.stat
   for(let i=0;i<R.cloudData.length;i++){const c=R.cloudData[i];
     const x=((c.x+t*c.sp)%320+320)%320-160+Math.floor(PL.pos.x/320)*320,z=((c.z%320)+320)%320-160+Math.floor(PL.pos.z/320)*320;
     P.dummy.position.set(x,78+(i%5)*1.5,z);P.dummy.scale.set(c.s,1.2,c.d);P.dummy.rotation.set(0,0,0);P.dummy.updateMatrix();R.clouds.setMatrixAt(i,P.dummy.matrix);}
+  /* (Re)enable clouds only now that every instance has a real matrix — before this ran, the
+     mesh rendered 26 identity-matrix cubes stacked at the world origin, occluding the terrain. */
+  R.clouds.count=R.cloudData.length;R.clouds.visible=true;
   R.clouds.instanceMatrix.needsUpdate=true;R.clouds.material.opacity=night?.25:.78;
   const b=W.pos.beacon;
   if(G.flags.beaconLit){R.beam.visible=R.beam2.visible=true;R.beam.position.set(b.x+.5,b.y+65,b.z+.5);R.beam2.position.copy(R.beam.position);

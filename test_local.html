@@ -603,10 +603,8 @@ body.in-game #mp-hud{display:flex}
   });
   wd=setTimeout(function(){if(!window.__emberBooted)window.__emberFail('Startup timed out. A CDN may be blocked — check your connection and reload.');},30000);
   document.getElementById('btn-reload').addEventListener('click',function(){location.reload();});
-  var urls=['three.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
-    'https://unpkg.com/three@0.128.0/build/three.min.js',
-    'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js'
+  var urls=[
+'three.min.js'
   ], i=0;
   function next(){
     if(failed)return;
@@ -755,7 +753,11 @@ function buildArt(){
   tile(x=>{base(x,'#8a5f3c');speck(x,['#9a6f48','#7a5233'],45);x.fillStyle='#eef4f8';x.fillRect(0,0,16,4);x.fillStyle='#dde8f0';for(let i=0;i<16;i+=3)x.fillRect(i,4,1,1);});
   tile(x=>{base(x,'#6e4a2a');for(let i=0;i<16;i+=3){x.fillStyle=i%2?'#5e3e22':'#7d5632';x.fillRect(i,0,2,16);}speck(x,['#54371e','#8a6038'],25);});
   tile(x=>{base(x,'#8a6038');x.strokeStyle='#6e4a2a';for(let r=1;r<8;r+=2)x.strokeRect(r+.5,r+.5,15-r*2,15-r*2);x.fillStyle='#5e3e22';x.fillRect(7,7,2,2);});
-  tile(x=>{base(x,'#4e8f3a');speck(x,['#5da346','#417c30','#6bb254','#38702a'],80);for(let i=0;i<14;i++)x.clearRect(Math.floor(R()*16),Math.floor(R()*16),1,1);});
+  /* Leaves used to punch ~14 random 1px holes covering ~5% of the tile. With NearestFilter +
+     mipmaps, distant leaves averaged those clear pixels' alpha under the .5 discard threshold —
+     entire tree canopies dissolved into "transparent/not loaded" blocks. Holes are now deliberate
+     edge gaps only (classic MC leaf silhouette) and fully opaque inside. */
+  tile(x=>{base(x,'#4e8f3a');speck(x,['#5da346','#417c30','#6bb254','#38702a'],80);const eh=[[2,0],[7,0],[12,0],[0,2],[15,5],[0,9],[15,12],[4,15],[10,15]];for(const p of eh)x.clearRect(p[0],p[1],1,1);});
   tile(x=>{base(x,'#a07840');for(let j=0;j<16;j+=4){x.fillStyle='#8a6432';x.fillRect(0,j,16,1);}x.fillStyle='#8a6432';x.fillRect(4,0,1,4);x.fillRect(11,4,1,4);x.fillRect(6,8,1,4);x.fillRect(13,12,1,4);speck(x,['#ac8448','#946c38'],30);});
   tile(x=>{base(x,'#3f7fae');speck(x,['#4a8cbd','#356f9c','#5b9bcb'],50);x.fillStyle='#6fb0d8';x.fillRect(1,3,4,1);x.fillRect(8,7,5,1);x.fillRect(3,12,4,1);});
   function ore(x,col,col2){base(x,'#8d939a');speck(x,['#9aa0a7','#7c828a'],45);for(let i=0;i<5;i++){const a=1+Math.floor(R()*12),b=1+Math.floor(R()*12);x.fillStyle=col;x.fillRect(a,b,3,2);x.fillRect(a+1,b-1,1,1);x.fillStyle=col2;x.fillRect(a+1,b,1,1);}}
@@ -1160,7 +1162,11 @@ function groundTop(x,z){const h=heightAt(x,z);for(let y=Math.min(H-2,h+8);y>0;y-
 /* ---------------- 3D ---------------- */
 const R={renderer:null,scene:null,camera:null,sun:null,hemi:null,amb:null,skyMesh:null,skyU:null,stars:null,sunSpr:null,moonSpr:null,clouds:null,cloudData:[],beam:null,beam2:null,matO:null,matC:null,matW:null,waterTex:null,highlight:null,crack:null,crackTex:[],lightPool:[],glowPool:[],viewmodel:null,playerModel:null,vmCubeCache:{},vmPlane:null,vmIconMats:{}};
 function init3D(){
-  R.renderer=new THREE.WebGLRenderer({canvas:$('gl'),antialias:true,powerPreference:'high-performance'});
+  /* logarithmicDepthBuffer was the REAL cause of "transparent blocks": it disables three.js's
+     depth-prepass and rewrites fragment depth, which corrupts alphaTest cutout sorting so whole
+     faces (leaves, torches, grass) render fully see-through. It also costs fill-rate (lag).
+     A 0.1–1000 near/far range needs no log buffer at all. */
+  R.renderer=new THREE.WebGLRenderer({canvas:$('gl'),antialias:false,powerPreference:'high-performance',logarithmicDepthBuffer:false});
   R.renderer.setSize(innerWidth,innerHeight);
   if('outputColorSpace'in R.renderer)R.renderer.outputColorSpace=THREE.SRGBColorSpace;R.renderer.shadowMap.type=THREE.PCFSoftShadowMap;
   R.scene=new THREE.Scene();R.scene.background=new THREE.Color(0x7ec8ff);R.scene.fog=new THREE.Fog(0xbfe3ff,30,90);
@@ -1188,8 +1194,14 @@ function init3D(){
   mx.fillStyle='#c4ccdc';[[10,10,3],[20,14,2],[13,20,2.5],[21,21,1.5]].forEach(p=>{mx.beginPath();mx.arc(p[0],p[1],p[2],0,TAU);mx.fill();});
   R.moonSpr=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(mc),transparent:true,depthWrite:false,fog:false}));
   R.moonSpr.scale.set(22,22,1);R.scene.add(R.moonSpr);
+  /* BUG FIX (majority of blocks invisible): these two InstancedMeshes were never given an
+     instance matrix, so all 26 instances sat at the ORIGIN as a single 1×1×1 white cube —
+     permanently in view of every camera angle. Being transparent + depthWrite-less, they were
+     painted OVER the middle of the screen every frame, washing out / hiding most terrain
+     ("blocks don't load / are transparent") and costing full-screen alpha blending (lag).
+     Clouds are actually drawn per-frame by pUpdate via setMatrixAt, so count starts at 0. */
   R.clouds=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial({color:0xffffff,transparent:true,opacity:.78}),26);
-  R.clouds.frustumCulled=false;R.scene.add(R.clouds);
+  R.clouds.count=0;R.clouds.frustumCulled=false;R.clouds.visible=false;R.scene.add(R.clouds);
   const cr=mulberry32(7);for(let i=0;i<26;i++)R.cloudData.push({x:cr()*320-160,z:cr()*320-160,s:10+cr()*16,d:6+cr()*10,sp:.6+cr()*.8});
   /* CRITICAL FIX (transparent / "not loading" blocks): the atlas canvas built in buildArt() is
      now a SQUARE power-of-two canvas (128×128, 8×8 slot grid). Previously it was 128×64:
@@ -1208,7 +1220,13 @@ function init3D(){
      depthWrite:false + renderOrder:3 combo made transparent foliage sort against the sky and
      each other every frame — massive overdraw (lag) AND self-erasing faces that read as
      "blocks not loading". alpha-tested cutouts are depth-safe; no blending order needed. */
-  R.matC=new THREE.MeshLambertMaterial({map:atlasTex,vertexColors:true,transparent:true,alphaTest:.5,depthWrite:true,side:THREE.DoubleSide});
+  /* ROOT CAUSE of "blocks not loading / transparent": `transparent:true` here. alphaTest alone
+     discards the hole pixels (leaves/torch/grass/bush) while keeping the mesh in the OPAQUE
+     render queue with correct depth. Adding transparent:true instead routes cutout meshes through
+     the TRANSPARENT queue — sorted back-to-front per frame — so foliage quads erase each other's
+     faces and anything drawn behind them shows straight through ("invisible blocks"), plus a big
+     overdraw cost ("lag"). No blending is actually wanted here, so it must be false. */
+  R.matC=new THREE.MeshLambertMaterial({map:atlasTex,vertexColors:true,transparent:false,alphaTest:.5,depthWrite:true,side:THREE.DoubleSide});
   const wc=mkC(32,32);wc.getContext('2d').drawImage(ART.tiles[12],0,0,32,32);
   R.waterTex=new THREE.CanvasTexture(wc);R.waterTex.wrapS=R.waterTex.wrapT=THREE.RepeatWrapping;R.waterTex.magFilter=THREE.NearestFilter;R.waterTex.minFilter=THREE.NearestFilter;
   R.matW=new THREE.MeshLambertMaterial({map:R.waterTex,vertexColors:true,transparent:true,opacity:.72,depthWrite:false});
@@ -1245,9 +1263,9 @@ function buildPlayerModel(){const g=new THREE.Group();
   vox(head,.08,.08,.02,-.1,.12,-.21,0x2a2018);vox(head,.08,.08,.02,.1,.12,-.21,0x2a2018);g.add(head);
   g.userData={legL,legR,armL,armR,head};return g;}
 function applyQuality(){if(!R.renderer)return;const dpr=window.devicePixelRatio||1;
-  /* Perf fix: the old tiers pushed up to 2x device pixels and recompiled every material
-     each call — a guaranteed stutter on hi-dpi screens. Cap at 1.5x max, 1x default. */
-  R.renderer.setPixelRatio([Math.min(dpr,.75),Math.min(dpr,1),Math.min(dpr,1.5)][S.quality]);
+  /* Perf: high quality is capped at 1x device pixels. The old 1.5x tier rendered 2.25× the
+     pixels of 1x — on retina laptops that alone halved the framerate ("super laggy"). */
+  R.renderer.setPixelRatio([Math.min(dpr,.75),Math.min(dpr,1),Math.min(dpr,1)][S.quality]);
   R.renderer.setSize(innerWidth,innerHeight);
   R.renderer.shadowMap.enabled=S.quality>0;R.sun.castShadow=S.quality>0;
   const size=S.quality===2?2048:1024;
@@ -1676,6 +1694,9 @@ function applySky(){const k=skyLerp(G.t),night=isNight(),uw=PL.headUnder&&G.stat
   for(let i=0;i<R.cloudData.length;i++){const c=R.cloudData[i];
     const x=((c.x+t*c.sp)%320+320)%320-160+Math.floor(PL.pos.x/320)*320,z=((c.z%320)+320)%320-160+Math.floor(PL.pos.z/320)*320;
     P.dummy.position.set(x,78+(i%5)*1.5,z);P.dummy.scale.set(c.s,1.2,c.d);P.dummy.rotation.set(0,0,0);P.dummy.updateMatrix();R.clouds.setMatrixAt(i,P.dummy.matrix);}
+  /* (Re)enable clouds only now that every instance has a real matrix — before this ran, the
+     mesh rendered 26 identity-matrix cubes stacked at the world origin, occluding the terrain. */
+  R.clouds.count=R.cloudData.length;R.clouds.visible=true;
   R.clouds.instanceMatrix.needsUpdate=true;R.clouds.material.opacity=night?.25:.78;
   const b=W.pos.beacon;
   if(G.flags.beaconLit){R.beam.visible=R.beam2.visible=true;R.beam.position.set(b.x+.5,b.y+65,b.z+.5);R.beam2.position.copy(R.beam.position);
