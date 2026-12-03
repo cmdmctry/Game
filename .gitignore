@@ -11,5 +11,5 @@ __pycache__/
 Thumbs.db
 emberfall/dist/
 emberfall/build/
-*.spec
+# *.spec  (EMBERFALL.spec is the build recipe; must be committed)
 __pycache__/

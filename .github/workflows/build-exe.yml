@@ -12,8 +12,8 @@ jobs:
       run:
         working-directory: emberfall
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Install deps
@@ -26,7 +26,7 @@ jobs:
           --onedir --collect-submodules ember game.py
       - name: Zip result
         run: Compress-Archive -Path dist/EMBERFALL/* -DestinationPath EMBERFALL-windows.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: EMBERFALL-windows
           path: emberfall/EMBERFALL-windows.zip
@@ -37,8 +37,8 @@ jobs:
       run:
         working-directory: emberfall
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: |
@@ -49,7 +49,7 @@ jobs:
           pyinstaller --clean --noconfirm --windowed --name EMBERFALL
           --onedir --collect-submodules ember game.py
       - run: tar czf EMBERFALL-linux.tar.gz -C dist/EMBERFALL .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: EMBERFALL-linux
           path: emberfall/EMBERFALL-linux.tar.gz

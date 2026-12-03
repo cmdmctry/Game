@@ -18,6 +18,15 @@ import random
 import sys
 import time
 
+# Frozen-exe fix: make sure this file's directory (which contains the ember/
+# package) is importable. PyInstaller onefile/onedir builds normally handle
+# this, but site-init-disabled or exotic bootloader configs can drop cwd from
+# sys.path, producing "ModuleNotFoundError: No module named 'ember'".
+_HERE = os.path.dirname(os.path.abspath(
+    getattr(sys, "_MEIPASS", os.path.abspath(__file__))))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
