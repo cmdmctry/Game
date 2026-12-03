@@ -1,0 +1,4 @@
+WORLD: {'chunks': 97, 'meshes': 194}
+GROUND PIXELS: {"n": 16074, "distinct": 1, "top": [["0,0,0", 16074]]}
+FPS(swiftshader): 0.4
+PAGEERRORS: []

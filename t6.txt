@@ -1,0 +1,2 @@
+OPAQUE-ONLY PIXELS: {"n": 16074, "distinct": 1, "top": [["0,0,0", 16074]]}
+PAGEERRORS: []

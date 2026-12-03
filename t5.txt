@@ -1,0 +1,107 @@
+{
+ "tex": {
+  "uuid": "AB5D57E0-4928-4289-B9A8-2A159F357553",
+  "needsUpdate": null,
+  "hasImg": true,
+  "w": 128,
+  "h": 128
+ },
+ "mats": {
+  "matO": {
+   "alphaTest": 0,
+   "transparent": false,
+   "opacity": 1,
+   "visible": true,
+   "mapIsSame": true
+  },
+  "matC": {
+   "alphaTest": 0.5,
+   "transparent": true,
+   "opacity": 1,
+   "visible": true,
+   "mapIsSame": true
+  },
+  "matW": {
+   "alphaTest": 0,
+   "transparent": true,
+   "opacity": 0.72,
+   "visible": true,
+   "mapIsSame": false
+  }
+ },
+ "meshes": [
+  {
+   "k": "o",
+   "inScene": true,
+   "vis": true,
+   "pos": [
+    0,
+    -16
+   ],
+   "tris": 2266
+  },
+  {
+   "k": "c",
+   "inScene": true,
+   "vis": true,
+   "pos": [
+    0,
+    -16
+   ],
+   "tris": 5672
+  },
+  {
+   "k": "o",
+   "inScene": true,
+   "vis": true,
+   "pos": [
+    -16,
+    -16
+   ],
+   "tris": 2022
+  },
+  {
+   "k": "c",
+   "inScene": true,
+   "vis": true,
+   "pos": [
+    -16,
+    -16
+   ],
+   "tris": 3324
+  },
+  {
+   "k": "o",
+   "inScene": true,
+   "vis": true,
+   "pos": [
+    0,
+    -32
+   ],
+   "tris": 1566
+  },
+  {
+   "k": "c",
+   "inScene": true,
+   "vis": true,
+   "pos": [
+    0,
+    -32
+   ],
+   "tris": 4794
+  },
+  {
+   "k": "o",
+   "inScene": true,
+   "vis": true,
+   "pos": [
+    0,
+    0
+   ],
+   "tris": 1458
+  }
+ ],
+ "sceneKids": 236
+}
+ATLAS: {"sample": [141, 147, 154, 255], "emptyTiles": [25], "aw": 128, "grid": 8}
+PAGEERRORS: []
