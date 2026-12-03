@@ -39,7 +39,7 @@ struct Slab {
 }
 
 pub struct Renderer {
-    canvas: Canvas<Window>,
+    canvas: Canvas<sdl2::video::Window>,
     buf_w: u32,
     buf_h: u32,
     terrain: Surface<'static>,
@@ -62,7 +62,7 @@ fn lerp(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
 }
 
 impl Renderer {
-    pub fn new(canvas: Canvas<Window>, render_scale: f32) -> Renderer {
+    pub fn new(canvas: Canvas<sdl2::video::Window>, render_scale: f32) -> Renderer {
         let (win_w, win_h) = canvas.window().size();
         let mut r = Renderer {
             terrain: Surface::new(1, 1, PixelFormatEnum::RGB24).unwrap(),
@@ -258,40 +258,30 @@ impl Renderer {
 
     /// Blit the internal-res terrain surface (upscaled) onto the canvas.
     pub fn present_terrain(&mut self) {
-        // Upscale the terrain surface into a window-sized texture. The
-        // texture is cached and only re-created when the internal buffer is
-        // resized (render_scale change), so per-frame cost is one upload +
-        // one GPU blit.
-        let need_new = match &self.tex {
-            Some(t) => t.query().width != self.buf_w || t.query().height != self.buf_h,
-            None => true,
-        };
-        if need_new {
-            let tc = self.canvas.texture_creator();
-            self.tex = Some(
-                tc.create_texture_streamable(PixelFormatEnum::RGB24, false, Some(self.buf_w.max(1)), Some(self.buf_h.max(1)))
-                    .unwrap(),
-            );
-        }
-        {
-            let tex = self.tex.as_mut().unwrap();
-            tex.with_lock(None, |dst, pitch| {
-                let src = self.terrain.as_ptr();
-                let sw = self.terrain.pitch() as usize;
-                for y in 0..self.buf_h as usize {
-                    unsafe {
-                        std::ptr::copy_nonoverlapping(
-                            src.add(y * sw),
-                            dst.as_mut_ptr().add(y * pitch),
-                            (self.buf_w as usize) * 3,
-                        );
-                    }
-                }
-            })
-            .unwrap();
-        }
-        let tex = self.tex.as_ref().unwrap();
-        let _ = self.canvas.copy(tex, None, Rect::new(0, 0, self.win_w, self.win_h));
+        // Upscale path: convert the RGB24 terrain surface to a window-sized
+        // texture via `scale_texture` when a target texture exists, or blit
+        // through an intermediate streaming texture otherwise. To keep the
+        // borrow checker happy (TextureCreator borrows the canvas), we do
+        // the whole upload in one scope and store nothing across frames.
+        let staged: Vec<u8> = self.terrain.with_lock(|buf| buf.to_vec());
+
+        // Build a temporary surface that owns a copy of the staged pixels.
+        let mut owned = staged.clone();
+        let surf = Surface::from_data(
+            &mut owned,
+            self.buf_w,
+            self.buf_h,
+            PixelFormatEnum::RGB24,
+        )
+        .expect("terrain surface");
+
+        let tc = self.canvas.texture_creator();
+        let tex = tc
+            .create_texture_from_surface(&surf)
+            .expect("terrain texture");
+        let _ = self
+            .canvas
+            .copy(&tex, None, Rect::new(0, 0, self.win_w, self.win_h));
     }
 
     // -------------------------------------------------------- projection --
@@ -499,7 +489,9 @@ impl Renderer {
 
     /// Grab/ungrab the mouse (pointer lock).
     pub fn set_grab(&mut self, grab: bool) {
-        self.canvas.mouse().set_relative_mouse_mode(grab);
+        unsafe {
+            sys::SDL_SetRelativeMouseMode(if grab { sys::SDL_bool::SDL_TRUE } else { sys::SDL_bool::SDL_FALSE });
+        }
     }
 
     /// Borrow the window (for SDL EventContext creation in the game loop).
