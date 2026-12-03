@@ -16,6 +16,7 @@ use sdl2::pixels::PixelFormatEnum;
 use sdl2::rect::{Point, Rect};
 use sdl2::render::{Canvas, Texture};
 use sdl2::surface::Surface;
+use sdl2::sys;
 use sdl2::video::Window;
 
 use crate::blocks::*;
@@ -48,6 +49,7 @@ pub struct Renderer {
     slab: Option<Slab>,
     win_w: u32,
     win_h: u32,
+    tex: Option<Texture<'static>>,
 }
 
 #[inline]
@@ -72,6 +74,7 @@ impl Renderer {
             slab: None,
             win_w,
             win_h,
+            tex: None,
         };
         r.resize(render_scale);
         r
@@ -255,12 +258,40 @@ impl Renderer {
 
     /// Blit the internal-res terrain surface (upscaled) onto the canvas.
     pub fn present_terrain(&mut self) {
-        // upscale terrain surface into a window-sized streaming texture
-        let tc = self.canvas.texture_creator();
-        let tex = tc
-            .create_texture_from_surface(&self.terrain)
+        // Upscale the terrain surface into a window-sized texture. The
+        // texture is cached and only re-created when the internal buffer is
+        // resized (render_scale change), so per-frame cost is one upload +
+        // one GPU blit.
+        let need_new = match &self.tex {
+            Some(t) => t.query().width != self.buf_w || t.query().height != self.buf_h,
+            None => true,
+        };
+        if need_new {
+            let tc = self.canvas.texture_creator();
+            self.tex = Some(
+                tc.create_texture_streamable(PixelFormatEnum::RGB24, false, Some(self.buf_w.max(1)), Some(self.buf_h.max(1)))
+                    .unwrap(),
+            );
+        }
+        {
+            let tex = self.tex.as_mut().unwrap();
+            tex.with_lock(None, |dst, pitch| {
+                let src = self.terrain.as_ptr();
+                let sw = self.terrain.pitch() as usize;
+                for y in 0..self.buf_h as usize {
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            src.add(y * sw),
+                            dst.as_mut_ptr().add(y * pitch),
+                            (self.buf_w as usize) * 3,
+                        );
+                    }
+                }
+            })
             .unwrap();
-        self.canvas.copy(&tex, None, Rect::new(0, 0, self.win_w, self.win_h)).unwrap();
+        }
+        let tex = self.tex.as_ref().unwrap();
+        let _ = self.canvas.copy(tex, None, Rect::new(0, 0, self.win_w, self.win_h));
     }
 
     // -------------------------------------------------------- projection --
@@ -447,6 +478,28 @@ impl Renderer {
     /// Drop the cached slab so the next `render_terrain` re-reads the world.
     pub fn invalidate_slab(&mut self) {
         self.slab = None;
+    }
+
+    /// Window logical size (for HUD layout math).
+    pub fn size(&self) -> (u32, u32) {
+        (self.win_w, self.win_h)
+    }
+
+    /// Relative mouse motion accumulated since the last call (SDL relative
+    /// mode — used for FPS camera look). Drains SDL's accumulator, so it must
+    /// be called exactly once per frame.
+    pub fn mouse_rel(&mut self) -> (i32, i32) {
+        let mut x = 0i32;
+        let mut y = 0i32;
+        unsafe {
+            sys::SDL_GetRelativeMouseState(&mut x, &mut y);
+        }
+        (x, y)
+    }
+
+    /// Grab/ungrab the mouse (pointer lock).
+    pub fn set_grab(&mut self, grab: bool) {
+        self.canvas.mouse().set_relative_mouse_mode(grab);
     }
 
     /// Borrow the window (for SDL EventContext creation in the game loop).
