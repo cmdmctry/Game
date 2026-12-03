@@ -631,7 +631,15 @@ function loadSettings(){try{const raw=localStorage.getItem('emberfall.settings.v
 function saveSettings(){try{localStorage.setItem('emberfall.settings.v2',JSON.stringify(S));}catch(e){}}
 
 const B=[];
-function defB(id,o){B[id]=Object.assign({n:'?',t:[0,0,0],solid:true,trans:false,cross:false,box:null,hard:1,tier:0,drop:null,light:0,emis:0,tint:false},o);}
+/* Tile atlas index (must match buildArt() tile order):
+   0 grass top · 1 grass side · 2 dirt · 3 stone · 4 sand · 5 sandstone · 6 snow top · 7 snowy side
+   8 log side · 9 log top · 10 leaves · 11 planks · 12 water · 13 coal ore · 14 iron ore · 15 ember ore
+   16 bedrock · 17 torch · 18 campfire top · 19 campfire side · 20 runestone · 21 beacon top
+   22 cactus side · 23 cactus top · 24 ice · 25 wild grass · 26 berry bush · 27 emberlamp
+   t = [topTile, sideTile, bottomTile]; every entry is clamped to the real tile count in defB. */
+const TILE_COUNT=28;
+function defB(id,o){const b=B[id]=Object.assign({n:'?',t:[0,0,0],solid:true,trans:false,cross:false,box:null,hard:1,tier:0,drop:null,light:0,emis:0,tint:false},o);
+  const t=b.t;for(let i=0;i<3;i++){const v=t[i]|0;t[i]=(v>=0&&v<TILE_COUNT)?v:0;}}
 defB(0,{n:'Air',solid:false,trans:true,hard:-1});
 defB(1,{n:'Grass',t:[0,1,2],hard:.55,drop:[[2,1]],tint:true});
 defB(2,{n:'Dirt',t:[2,2,2],hard:.45,drop:[[2,1]]});
@@ -742,8 +750,13 @@ function buildArt(){
   tile(x=>{x.clearRect(0,0,16,16);x.fillStyle='#6da34a';[[3,7],[6,4],[9,6],[12,8]].forEach(p=>{x.fillRect(p[0],p[1],1,16-p[1]);x.fillRect(p[0]+(R()<.5?1:-1),p[1]+2,1,3);});x.fillStyle='#8fc468';x.fillRect(6,4,1,3);x.fillRect(9,6,1,2);});
   tile(x=>{base(x,'#417c30');speck(x,['#4e8f3a','#38702a','#5da346'],70);for(let i=0;i<10;i++)x.clearRect(Math.floor(R()*16),Math.floor(R()*16),1,1);x.fillStyle='#e04848';[[3,4],[9,3],[6,9],[12,8],[4,12]].forEach(p=>x.fillRect(p[0],p[1],2,2));x.fillStyle='#ff8a8a';x.fillRect(3,4,1,1);x.fillRect(9,3,1,1);});
   tile(x=>{base(x,'#3a3026');x.fillStyle='#c9a24a';x.fillRect(1,1,14,2);x.fillRect(1,13,14,2);x.fillRect(1,1,2,14);x.fillRect(13,1,2,14);x.fillStyle='#ffb347';x.fillRect(4,4,8,8);x.fillStyle='#ffe9c4';x.fillRect(6,6,4,4);});
+  if(T.length!==TILE_COUNT)console.warn('buildArt: expected '+TILE_COUNT+' tiles, got '+T.length);
   ART.tiles=T;
-  const atlas=mkC(128,64),ax=atlas.getContext('2d');T.forEach((c,i)=>ax.drawImage(c,(i%8)*16,Math.floor(i/8)*16));ART.atlas=atlas;
+  /* Atlas sized from the real tile count (was hard-coded 128x64 = 32 slots while only 28
+     tiles existed, and every t[] index was shifted past its tile → transparent/wrong faces). */
+  const ACOLS=8,AROWS=Math.max(4,Math.ceil(T.length/ACOLS)),AW=ACOLS*16,AH=AROWS*16;
+  const atlas=mkC(AW,AH),ax=atlas.getContext('2d');ax.imageSmoothingEnabled=false;
+  T.forEach((c,i)=>ax.drawImage(c,(i%ACOLS)*16,Math.floor(i/ACOLS)*16));ART.atlas=atlas;ART.aw=AW;ART.ah=AH;
   T.forEach((c,i)=>{const d=c.getContext('2d').getImageData(0,0,16,16).data;let r=0,g=0,b=0,n=0;for(let j=0;j<d.length;j+=4){if(d[j+3]>100){r+=d[j];g+=d[j+1];b+=d[j+2];n++;}}n=n||1;ART.avg[i]=[r/n/255,g/n/255,b/n/255];});
   const pickRows=["....hHHHHHh.....","...hHHHHHHHh....","..hHH.....HHh...","..hH.......Hh...","..h....Ss...h...",".......Ss.......","......Ss........","......Ss........",".....Ss.........",".....Ss.........","....Ss..........","....Ss..........","...Ss...........","...Ss...........","..Ss............","................"];
   const sprites={};
@@ -985,7 +998,11 @@ const FACES=[
   {d:[0,1,0],c:[[0,1,1],[1,1,1],[0,1,0],[1,1,0]],sh:1},{d:[0,-1,0],c:[[0,0,0],[1,0,0],[0,0,1],[1,0,1]],sh:.5},
   {d:[0,0,1],c:[[0,0,1],[1,0,1],[0,1,1],[1,1,1]],sh:.84},{d:[0,0,-1],c:[[1,0,0],[0,0,0],[1,1,0],[0,1,0]],sh:.84}];
 const AO_L=[.5,.7,.85,1];
-function tileUV(i){const col=i%8,row=Math.floor(i/8);return[(col*16+.5)/128,1-((row+1)*16-.5)/64,((col+1)*16-.5)/128,1-(row*16+.5)/64];}
+/* Half-texel inset prevents atlas bleeding; UVs derive from the real atlas size (ART.aw/ah)
+     so tiles never sample past the canvas edge (which read as transparent black). */
+function tileUV(i){i|=0;if(!(i>=0))i=0;if(i>=TILE_COUNT)i%=TILE_COUNT; /* never sample empty atlas slots */
+  const col=i%8,row=Math.floor(i/8),aw=ART.aw||128,ah=ART.ah||64;
+  return[(col*16+.5)/aw,1-((row+1)*16-.5)/ah,((col+1)*16-.5)/aw,1-(row*16+.5)/ah];}
 function buildChunkMesh(ch){
   const{cx,cz,data,hmap}=ch,x0=cx*16,z0=cz*16,nb={};
   for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){if(!dx&&!dz)continue;nb[dx+','+dz]=W.chunks.get(wkey(cx+dx,cz+dz));}
@@ -1055,6 +1072,7 @@ function buildChunkMesh(ch){
     g.setIndex(b.i);g.computeBoundingSphere();
     const m=new THREE.Mesh(g,k==='o'?R.matO:k==='c'?R.matC:R.matW);
     m.position.set(x0,0,z0);m.castShadow=k!=='w';m.receiveShadow=true;m.matrixAutoUpdate=false;m.updateMatrix();
+    if(k==='c')m.renderOrder=3; /* draw blended foliage after opaque + water so it composites right */
     R.scene.add(m);ch.meshes[k]=m;}
   for(const k in old){R.scene.remove(old[k]);old[k].geometry.dispose();}}
 function unloadChunk(k){const ch=W.chunks.get(k);if(!ch)return;
@@ -1128,8 +1146,11 @@ function init3D(){
   R.clouds.frustumCulled=false;R.scene.add(R.clouds);
   const cr=mulberry32(7);for(let i=0;i<26;i++)R.cloudData.push({x:cr()*320-160,z:cr()*320-160,s:10+cr()*16,d:6+cr()*10,sp:.6+cr()*.8});
   const atlasTex=new THREE.CanvasTexture(ART.atlas);atlasTex.magFilter=THREE.NearestFilter;atlasTex.minFilter=THREE.NearestFilter;atlasTex.generateMipmaps=false;
+  if('colorSpace'in atlasTex)atlasTex.colorSpace=THREE.SRGBColorSpace; /* correct gamma for canvas art */
   R.matO=new THREE.MeshLambertMaterial({map:atlasTex,vertexColors:true});
-  R.matC=new THREE.MeshLambertMaterial({map:atlasTex,vertexColors:true,alphaTest:.45,side:THREE.DoubleSide});
+  /* alphaTest alone discarded leaf/torch/bush pixels that fell under the threshold → whole
+     blocks rendered transparent. Blend with depthWrite off so alpha texels stay visible. */
+  R.matC=new THREE.MeshLambertMaterial({map:atlasTex,vertexColors:true,transparent:true,alphaTest:.08,depthWrite:false,side:THREE.DoubleSide});
   const wc=mkC(32,32);wc.getContext('2d').drawImage(ART.tiles[12],0,0,32,32);
   R.waterTex=new THREE.CanvasTexture(wc);R.waterTex.wrapS=R.waterTex.wrapT=THREE.RepeatWrapping;R.waterTex.magFilter=THREE.NearestFilter;R.waterTex.minFilter=THREE.NearestFilter;
   R.matW=new THREE.MeshLambertMaterial({map:R.waterTex,vertexColors:true,transparent:true,opacity:.72,depthWrite:false});
@@ -2269,7 +2290,10 @@ function boot(){
   UNITBOX=new THREE.BoxGeometry(1,1,1);
   FLASHMAT=new THREE.MeshBasicMaterial({color:0xffffff});
   _pc=new THREE.Color(1,1,1);
-  loadSettings();buildArt();init3D();initParticles();initUI();initInput();initMP();setupHudCanvases();
+  loadSettings();buildArt();
+  /* Fail loudly (visible message) instead of a blank/transparent world if art gen breaks */
+  if(!ART.atlas||!ART.tiles.length||ART.tiles.length<TILE_COUNT){showError('Texture atlas failed to build ('+ART.tiles.length+'/'+TILE_COUNT+' tiles). Reload the page.');return;}
+  init3D();initParticles();initUI();initInput();initMP();setupHudCanvases();
   W.radius=S.render;
   const sv=readSave();
   resetWorld(sv?sv.seedText:($('seed-input').value||randomSeed()));
