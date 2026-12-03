@@ -51,8 +51,18 @@ def _play_buf(buf: np.ndarray, vol: float):
         pass
 
 
+def _mix(*parts):
+    """Sum buffers of differing lengths (zero-padded) — fixes the broadcast
+    crash when combining e.g. a 0.09 s noise burst with a 0.05 s click."""
+    n = max(len(p) for p in parts)
+    out = np.zeros(n, dtype=np.float32)
+    for p in parts:
+        out[:len(p)] += p
+    return out
+
+
 def _tone(f0, f1, dur, kind="sine", vol=0.5, decay=6.0, seed=None):
-    n = int(_RATE * dur)
+    n = max(1, int(_RATE * dur))
     t = np.arange(n) / _RATE
     ph = 2 * math.pi * (f0 * t + (f1 - f0) * t * t / (2 * dur)) if f1 != f0 else 2 * math.pi * f0 * t
     if kind == "square":
@@ -71,7 +81,7 @@ def _tone(f0, f1, dur, kind="sine", vol=0.5, decay=6.0, seed=None):
 # ------------------------------------------------------------------ sfx ---
 def dig(material: str, settings: dict):
     base = {"dirt": 90, "stone": 160, "wood": 120, "sand": 70, "glass": 400}.get(material, 110)
-    buf = _tone(base, base * 0.6, 0.09, "noise", decay=40) + 0.4 * _tone(base, base, 0.05, "square", decay=30)
+    buf = _mix(_tone(base, base * 0.6, 0.09, "noise", decay=40), 0.4 * _tone(base, base, 0.05, "square", decay=30))
     _play_buf(buf.astype(np.float32), 0.35 * _vol(settings, "sfx_volume"))
 
 
@@ -102,7 +112,7 @@ def pickup(settings: dict):
 
 
 def craft(settings: dict):
-    _play_buf(_tone(440, 660, 0.12, "triangle" , decay=12) + _tone(330, 495, 0.12, "sine", decay=12),
+    _play_buf(_mix(_tone(440, 660, 0.12, "triangle", decay=12), _tone(330, 495, 0.12, "sine", decay=12)),
               0.35 * _vol(settings, "sfx_volume"))
 
 
@@ -149,7 +159,7 @@ def start_music(settings: dict):
         while _music_on:
             v = _vol(settings, "music_volume") * 0.16
             f = random.choice(scale)
-            buf = _tone(f, f, 1.6, "sine", decay=1.2) + 0.5 * _tone(f / 2, f / 2, 1.6, "sine", decay=0.9)
+            buf = _mix(_tone(f, f, 1.6, "sine", decay=1.2), 0.5 * _tone(f / 2, f / 2, 1.6, "sine", decay=0.9))
             _play_buf(buf.astype(np.float32), v)
             pygame.time.wait(int(random.uniform(1400, 2600)))
 

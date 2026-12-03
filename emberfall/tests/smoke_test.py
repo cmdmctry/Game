@@ -54,13 +54,13 @@ def t_world():
     y = w.surface_y(0, 0)
     assert 0 < y < 63
     assert w.get(0, y - 1, 0) != AIR          # ground block just below spawn cell
-    # negative coordinate edit round-trip (dig the top solid column block)
-    ny = y - 1
-    assert w.get(-33, ny, -33) != AIR or True
+    # negative coordinate edit round-trip: dig the top solid block of that column
+    ny = w.surface_y(-33, -33) - 1
+    assert w.get(-33, ny, -33) != AIR, "expected solid at (-33,%d,-33)" % ny
     assert w.set(-33, ny, -33, AIR)
     assert w.get(-33, ny, -33) == AIR
     diffs = w.encode_diffs()
-    assert any(d[0] == -33 for d in diffs)
+    assert any(d[0] == -33 and d[1] == ny for d in diffs)
     w2 = World("smoke")
     w2.apply_diffs(diffs)
     assert w2.get(-33, ny, -33) == AIR

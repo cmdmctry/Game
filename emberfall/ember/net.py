@@ -109,11 +109,18 @@ class NetHost:
                     p.last_seen = time.time()
 
     def _apply_action(self, peer: Peer, act: list):
-        """act: ['dig',x,y,z] | ['place',x,y,z,bid]"""
+        """act: ['dig',x,y,z] | ['place',x,y,z,bid]
+
+        Anti-cheat: edits must be near the reporting player (a real reach is
+        ~6 blocks; we allow 10 for latency) and within world height.
+        """
         try:
             kind = act[0]
+            px, py, pz = peer.state.get("pos", [0, 30, 0])
+            _, x, y, z = int(act[1]), int(act[2]), int(act[3])
+            if abs(x - px) > 10 or abs(z - pz) > 10 or abs(y - py) > 12:
+                return                          # out of reach — reject
             if kind == "dig":
-                _, x, y, z = int(act[1]), int(act[2]), int(act[3])
                 bid = self.world.get(x, y, z)
                 if bid != 0 and bid != 19:  # not air, not bedrock
                     self.world.set(x, y, z, 0)
@@ -121,7 +128,7 @@ class NetHost:
                     if self.on_dig:
                         self.on_dig(peer, x, y, z, bid)
             elif kind == "place":
-                _, x, y, z, bid = int(act[1]), int(act[2]), int(act[3]), int(act[4])
+                bid = int(act[4])
                 if self.world.get(x, y, z) == 0:
                     self.world.set(x, y, z, bid)
                     self.pending.append([x, y, z, bid])
