@@ -1,0 +1,25 @@
+[package]
+name = "emberfall"
+version = "1.0.0"
+edition = "2021"
+description = "EMBERFALL — native Rust voxel survival game (rewrite of the Python/pygame build)"
+license = "MIT"
+
+[dependencies]
+# Windowing / input. Bundled avoids requiring a system SDL install.
+sdl2 = { version = "0.37", features = ["bundled"] }
+# Fast deterministic hashing for terrain noise + save integrity.
+twox-hash = "1.6"
+# JSON wire format for LAN multiplayer + settings/saves.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Procedural audio (44.1 kHz stereo f32, callback-driven mixer).
+cpal = "0.15"
+parking_lot = "0.12"
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+strip = true
