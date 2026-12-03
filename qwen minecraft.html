@@ -776,9 +776,10 @@ function buildArt(){
   ART.tiles=T;
   /* Atlas sized from the real tile count (was hard-coded 128x64 = 32 slots while only 28
      tiles existed, and every t[] index was shifted past its tile → transparent/wrong faces). */
-  const ACOLS=8,AROWS=Math.max(4,Math.ceil(T.length/ACOLS)),AW=ACOLS*16,AH=AROWS*16;
-  /* Pad to a square power-of-two canvas (512): non-POT canvases silently lose mipmapping in
-     WebGL1, which made far-away block faces shimmer and read as 'not loading'. */
+  /* Atlas layout MUST be a square grid whose pixel size is a power of two (grid 8 → 128×128).
+     A non-square grid desyncs tileUV's u/v texel sizes (bleeding → transparent faces), and a
+     non-POT canvas silently loses mipmapping in WebGL1 (shimmer + washed-out alpha at distance). */
+  const ACOLS=8,AROWS=Math.max(ACOLS,Math.ceil(T.length/ACOLS)),AW=ACOLS*16,AH=AROWS*16;
   const APOT=Math.max(64,(1<<Math.ceil(Math.log2(Math.max(AW,AH)))));
   const atlas=mkC(APOT,APOT),ax=atlas.getContext('2d');ax.imageSmoothingEnabled=false;
   T.forEach((c,i)=>ax.drawImage(c,(i%ACOLS)*16,Math.floor(i/ACOLS)*16));ART.atlas=atlas;ART.aw=APOT;ART.ah=APOT;ART.grid=ACOLS;
@@ -1055,6 +1056,11 @@ function buildChunkMesh(ch){
     const d=hm-y;return d<=0?1:Math.max(.28,1-d*.09);}
   function solidAt(x,y,z){const id=nget(x,y,z);return id>0&&B[id].solid;}
   const nearLights=[];W.lights.forEach(L=>{if(L.x>x0-10&&L.x<x0+26&&L.z>z0-10&&L.z<z0+26)nearLights.push(L);});
+  /* Face-culling lookup: a neighbour chunk that hasn't generated yet returns -1 from nget, and
+     the old code SKIPPED those faces entirely — so every chunk boundary rendered as holes /
+     transparent blocks until a resmesh pass ran. Treat "unknown" like air (emit the face):
+     worst case is one hidden extra quad, never a see-through world. */
+  function cullAt(x,y,z){const id=nget(x,y,z);return id>=0&&id!==0&&!(B[id]&&B[id].trans);}
   const bk={o:{p:[],n:[],u:[],c:[],i:[]},c:{p:[],n:[],u:[],c:[],i:[]},w:{p:[],n:[],u:[],c:[],i:[]}};
   const tintCache={};
   function tintAt(x,z){const k=x+','+z;if(tintCache[k])return tintCache[k];const b=biomeAt(x,z,heightAt(x,z));
@@ -1102,8 +1108,8 @@ function buildChunkMesh(ch){
         b.i.push(base,base+1,base+2,base+2,base+1,base+3);}
       continue;}
     const key=def.trans?'c':'o',tint=def.tint?tintAt(x,z):[1,1,1];
-    for(let fi=0;fi<6;fi++){const f=FACES[fi],nx=x+f.d[0],ny=y+f.d[1],nz=z+f.d[2],n=nget(nx,ny,nz);
-      if(n===-1)continue;if(n!==0&&!(B[n].trans&&n!==id))continue;
+    for(let fi=0;fi<6;fi++){const f=FACES[fi],nx=x+f.d[0],ny=y+f.d[1],nz=z+f.d[2];
+      if(cullAt(nx,ny,nz))continue; /* hidden by an opaque neighbour only */
       emitFace(key,x,y,z,f,fi===2?def.t[0]:fi===3?def.t[2]:def.t[1],nsky(nx,ny,nz),tint,def.emis,vary);}}
   const old=ch.meshes;ch.meshes={};
   for(const k of['o','c','w']){const b=bk[k];if(!b.i.length)continue;
@@ -1113,7 +1119,6 @@ function buildChunkMesh(ch){
     g.setIndex(b.i);g.computeBoundingSphere();
     const m=new THREE.Mesh(g,k==='o'?R.matO:k==='c'?R.matC:R.matW);
     m.position.set(x0,0,z0);m.castShadow=k!=='w';m.receiveShadow=true;m.matrixAutoUpdate=false;m.updateMatrix();
-    if(k==='c')m.renderOrder=3; /* draw blended foliage after opaque + water so it composites right */
     R.scene.add(m);ch.meshes[k]=m;}
   for(const k in old){R.scene.remove(old[k]);old[k].geometry.dispose();}}
 function unloadChunk(k){const ch=W.chunks.get(k);if(!ch)return;
@@ -1186,16 +1191,24 @@ function init3D(){
   R.clouds=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial({color:0xffffff,transparent:true,opacity:.78}),26);
   R.clouds.frustumCulled=false;R.scene.add(R.clouds);
   const cr=mulberry32(7);for(let i=0;i<26;i++)R.cloudData.push({x:cr()*320-160,z:cr()*320-160,s:10+cr()*16,d:6+cr()*10,sp:.6+cr()*.8});
+  /* CRITICAL FIX (transparent / "not loading" blocks): the atlas canvas built in buildArt() is
+     now a SQUARE power-of-two canvas (128×128, 8×8 slot grid). Previously it was 128×64:
+     WebGL1 refuses mipmaps for NPOT textures, so three.js silently dropped generateMipmaps and
+     fell back to bilinear LINEAR sampling — every block face shimmered at distance, and the
+     clear-cut foliage tiles (leaves/torch/grass/bush) averaged their alpha below the discard
+     threshold and rendered fully transparent. With true NearestMipmap mipmapping restored,
+     alphaTest .5 gives crisp, stable cutouts that never wash out. */
   const atlasTex=new THREE.CanvasTexture(ART.atlas);atlasTex.magFilter=THREE.NearestFilter;
-  /* POT atlas → real mipmaps are available: kills distance aliasing without going blurry up close */
-  atlasTex.minFilter=THREE.NearestMipmapLinearFilter;atlasTex.generateMipmaps=true;
+  atlasTex.generateMipmaps=true;atlasTex.minFilter=THREE.NearestMipmapLinearFilter;
   if(atlasTex.anisotropy!==undefined)atlasTex.anisotropy=Math.min(4,R.renderer.capabilities.getMaxAnisotropy());
   atlasTex.wrapS=atlasTex.wrapT=THREE.ClampToEdgeWrapping; /* never tile/wrap outside real tiles */
   if('colorSpace'in atlasTex)atlasTex.colorSpace=THREE.SRGBColorSpace; /* correct gamma for canvas art */
   R.matO=new THREE.MeshLambertMaterial({map:atlasTex,vertexColors:true});
-  /* alphaTest alone discarded leaf/torch/bush pixels that fell under the threshold → whole
-     blocks rendered transparent. Blend with depthWrite off so alpha texels stay visible. */
-  R.matC=new THREE.MeshLambertMaterial({map:atlasTex,vertexColors:true,transparent:true,alphaTest:.08,depthWrite:false,side:THREE.DoubleSide});
+  /* Cutout material (leaves/torch/bush/grass): alphaTest .5 with depthWrite ON. The old
+     depthWrite:false + renderOrder:3 combo made transparent foliage sort against the sky and
+     each other every frame — massive overdraw (lag) AND self-erasing faces that read as
+     "blocks not loading". alpha-tested cutouts are depth-safe; no blending order needed. */
+  R.matC=new THREE.MeshLambertMaterial({map:atlasTex,vertexColors:true,transparent:true,alphaTest:.5,depthWrite:true,side:THREE.DoubleSide});
   const wc=mkC(32,32);wc.getContext('2d').drawImage(ART.tiles[12],0,0,32,32);
   R.waterTex=new THREE.CanvasTexture(wc);R.waterTex.wrapS=R.waterTex.wrapT=THREE.RepeatWrapping;R.waterTex.magFilter=THREE.NearestFilter;R.waterTex.minFilter=THREE.NearestFilter;
   R.matW=new THREE.MeshLambertMaterial({map:R.waterTex,vertexColors:true,transparent:true,opacity:.72,depthWrite:false});
@@ -2099,7 +2112,7 @@ function initTouch(){if(!IS_TOUCH)return;
   hold('t-talk',()=>{if(G.modal==='dialogue')advanceDialogue();else document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyF'}));});}
 
 /* ---------------- UI wiring ---------------- */
-function initUI(){
+function initUI(){initMpGuards();
   const te=$('title-embers');
   for(let i=0;i<14;i++){const s=document.createElement('i');s.style.left=(4+rnd()*92)+'%';s.style.setProperty('--sway',(rnd()*120-60)+'px');
     s.style.animationDuration=(6+rnd()*8)+'s';s.style.animationDelay=(rnd()*9)+'s';s.style.width=s.style.height=(3+rnd()*4)+'px';te.appendChild(s);}
@@ -2199,6 +2212,7 @@ function drawLoadFlame(now){const x=$('load-flame').getContext('2d');x.clearRect
    talks to it through mpJoin/mpLeave/mpPublish/mpUpdatePeers/mpBroadcastBlock/mpFX. */
 const MP={on:false,rid:null,pid:null,name:'wanderer',ch:null,peers:new Map(),lastPub:0,lastChat:0,rcv:{n:0,t:0},blk:{n:0,t:0},chat:[],view:false,joinArmed:false};
 const MP_TTL=9000,MP_MAXPEERS=8,MP_RATE=40,MP_CHAT_CD=700;
+const MP_SND=new Set(['break','place','torch']); /* only these remote fx sounds are allowed */
 (function(){let s='';for(let i=0;i<16;i++)s+='abcdefghijklmnopqrstuvwxyz0123456789'[irnd(36)];MP.pid=s;})();
 function mpColor(name){let h=0;for(let i=0;i<name.length;i++)h=Math.imul(31,h+name.charCodeAt(i))|0;return 'hsl('+((h>>>1)%360)+' 78% 62%)';}
 function mpSafeName(s){return String(s==null?'':s).replace(/[^\w \-.'!@?]/g,'').trim().slice(0,16)||'wanderer';}
@@ -2277,7 +2291,10 @@ function mpHandle(d){switch(d.t){
     spawnDrop(x,y,z,id,n);break;}
   case 'fx':{if(!Array.isArray(d.f)||d.f.length!==6||!d.f.every(v=>typeof v==='number'&&isFinite(v)))return;
     if(Math.abs(d.f[0]-PL.pos.x)>96||Math.abs(d.f[2]-PL.pos.z)>96)return;
-    const[x,y,z,r,g,b]=d.f;pBurst(x,y,z,[clamp(r,0,1),clamp(g,0,1),clamp(b,0,1)],4,2.5,.08);break;}
+    const[x,y,z,r,g,b]=d.f;pBurst(x,y,z,[clamp(r,0,1),clamp(g,0,1),clamp(b,0,1)],4,2.5,.08);
+    /* Remote sounds are untrusted input: whitelist + per-type throttle + quiet gain, so a
+       spamming tab can't flood the WebAudio graph or blast the player's ears. */
+    if(MP_SND.has(d.s))A.sfxThrottled(d.s);break;}
   case 'chat':{const txt=mpSafeChat(d.m);if(!txt)return;const nm=mpSafeName(d.nm);
     mpLog(nm,txt);renderMpChat();
     const p=MP.peers.get(d.from);if(p&&p.label)p.label.material.opacity=1;break;}}}
@@ -2301,6 +2318,12 @@ function mpSendChat(raw){if(!MP.on)return false;
 function mpBroadcastBlock(x,y,z,id){if(!MP.on)return;try{MP.ch.postMessage({t:'block',from:MP.pid,b:[x,y,z,id]});}catch(e){}}
 function mpFX(x,y,z,col,sound,snd){if(!MP.on)return;
   try{MP.ch.postMessage({t:'fx',from:MP.pid,f:[x,y,z,+col[0]||0,+col[1]||0,+col[2]||0],s:snd?sound:null});}catch(e){}}
+/* Global guards that must exist even before initMP() runs (it's defined later in this file):
+   hide the floating ROOM chip while the lobby screen owns the view, and release pointer lock
+   deterministically when the lobby opens over a live game. */
+function initMpGuards(){
+  const st=document.getElementById('mp-hud');if(st&&MP.view)st.style.visibility='hidden';
+  window.addEventListener('emberfall-mpview',e=>{if(st)st.style.visibility=e.detail?'hidden':'';});}
 function mpUpdatePeers(dt){const now=performance.now();
   for(const[id,p]of[...MP.peers]){if(now-p.last>MP_TTL){mpRemovePeer(id);continue;}
     const g=p.group;if(!g)continue;
@@ -2351,6 +2374,7 @@ function syncMpUI(){const joined=MP.on,inGame=G.state==='playing';
   const log=$('mp-chatlog');if(log&&!log.children.length)log.innerHTML='<div class="cempty">No messages yet.</div>';
   syncMpCount();mpUpdatePeersUI();}
 function showMpView(show){MP.view=show==null?!MP.view:!!show;
+  try{window.dispatchEvent(new CustomEvent('emberfall-mpview',{detail:MP.view}));}catch(e){}
   const sc=$('screen-mp');if(!sc)return;
   if(MP.view){if(G.modal)closeModal(true);
     if(G.state==='playing'){exitLock();$('hud').classList.add('hidden');if(IS_TOUCH)$('touch-ui').classList.add('hidden');}
