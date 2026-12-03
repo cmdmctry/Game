@@ -14,7 +14,7 @@
 
 use sdl2::pixels::PixelFormatEnum;
 use sdl2::rect::{Point, Rect};
-use sdl2::render::{Canvas, Texture, TextureAccessFlags};
+use sdl2::render::{Canvas, Texture};
 use sdl2::surface::Surface;
 use sdl2::video::Window;
 
@@ -23,7 +23,7 @@ use crate::world::{World, CHY};
 
 const PAD: i32 = 48; // half-extent of sampled slab (blocks)
 
-pub struct Cam<'a> {
+pub struct Cam {
     pub pos: [f32; 3],
     pub yaw: f32,
     pub pitch: f32,
@@ -39,10 +39,9 @@ struct Slab {
 
 pub struct Renderer {
     canvas: Canvas<Window>,
-    texture: Texture,
     buf_w: u32,
     buf_h: u32,
-    terrain: Surface,
+    terrain: Surface<'static>,
     /// per-pixel distance & light caches used for sprite occlusion
     depth: Vec<f32>,
     hit_any: Vec<bool>,
@@ -63,13 +62,8 @@ fn lerp(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
 impl Renderer {
     pub fn new(canvas: Canvas<Window>, render_scale: f32) -> Renderer {
         let (win_w, win_h) = canvas.window().size();
-        let texture = canvas
-            .texture_creator()
-            .create_texture_streamable(PixelFormatEnum::RGB24, TextureAccessFlags::STREAMING, win_w.max(1), win_h.max(1))
-            .unwrap();
         let mut r = Renderer {
-            texture,
-            terrain: Surface::new(1, 1).unwrap(),
+            terrain: Surface::new(1, 1, PixelFormatEnum::RGB24).unwrap(),
             buf_w: 1,
             buf_h: 1,
             canvas,
@@ -93,15 +87,10 @@ impl Renderer {
         if bw != self.buf_w || bh != self.buf_h {
             self.buf_w = bw;
             self.buf_h = bh;
-            self.terrain = Surface::new(bw, bh).unwrap();
+            self.terrain = Surface::new(bw, bh, PixelFormatEnum::RGB24).unwrap();
             self.depth = vec![0.0; (bw * bh) as usize];
             self.hit_any = vec![false; (bw * bh) as usize];
         }
-        self.texture = self
-            .canvas
-            .texture_creator()
-            .create_texture_streamable(PixelFormatEnum::RGB24, TextureAccessFlags::STREAMING, w, h)
-            .unwrap();
     }
 
     // ------------------------------------------------------- slab copy --
@@ -155,7 +144,9 @@ impl Renderer {
         let W = self.buf_w as usize;
         let H = self.buf_h as usize;
         self.grab_slab(w, cam.pos[0].floor() as i32, cam.pos[2].floor() as i32);
-        let slab = self.slab.as_ref().unwrap();
+        let slab = self.slab.take().unwrap();
+        let mut depth = std::mem::take(&mut self.depth);
+        let mut hits = std::mem::take(&mut self.hit_any);
 
         let fov = cam.fov_deg.to_radians();
         let tan_y = (fov / 2.0).tan();
@@ -186,8 +177,7 @@ impl Renderer {
         let amb = 0.18 + 0.82 * dl;
 
         let pitch = self.terrain.pitch() as usize;
-        let px = self.terrain.pixels_mut();
-
+        let mut fb = vec![0u8; H * pitch];
         for py in 0..H {
             let v = tan_y - (py as f32 / (H - 1).max(1) as f32) * 2.0 * tan_y;
             for pxx in 0..W {
@@ -247,47 +237,30 @@ impl Renderer {
                         col[c] = (lit * (1.0 - fog) + gb[c] as f32 * dl * fog).clamp(0.0, 255.0) as u8;
                     }
                 }
-                px[o] = col[0];
-                px[o + 1] = col[1];
-                px[o + 2] = col[2];
+                fb[o] = col[0];
+                fb[o + 1] = col[1];
+                fb[o + 2] = col[2];
 
-                // store depth info for sprite occlusion (screen-space, full res)
+                // store depth info for sprite occlusion (buffer-space)
                 let di = py * W + pxx;
-                self.depth[di] = hit_t;
-                self.hit_any[di] = hit_b != AIR;
+                depth[di] = hit_t;
+                hits[di] = hit_b != AIR;
             }
         }
+        self.terrain.without_lock_mut().unwrap().copy_from_slice(&fb);
+        self.slab = Some(slab);
+        self.depth = depth;
+        self.hit_any = hits;
     }
 
     /// Blit the internal-res terrain surface (upscaled) onto the canvas.
     pub fn present_terrain(&mut self) {
         // upscale terrain surface into a window-sized streaming texture
-        let mut big = Surface::new(self.win_w, self.win_h).unwrap();
-        {
-            let sp = self.terrain.pitch() as usize;
-            let dp = big.pitch() as usize;
-            let sw = self.buf_w as usize;
-            let sh = self.buf_h as usize;
-            let spx = self.terrain.pixels();
-            let dst = big.pixels_mut();
-            for y in 0..self.win_h as usize {
-                let sy = (y * sh / self.win_h as usize).min(sh.saturating_sub(1));
-                for x in 0..self.win_w as usize {
-                    let sx = (x * sw / self.win_w as usize).min(sw.saturating_sub(1));
-                    let si = sy * sp + sx * 3;
-                    let di = y * dp + x * 3;
-                    dst[di] = spx[si];
-                    dst[di + 1] = spx[si + 1];
-                    dst[di + 2] = spx[si + 2];
-                }
-            }
-        }
-        let tex = self
-            .canvas
-            .texture_creator()
-            .create_texture_from_surface(&big)
+        let tc = self.canvas.texture_creator();
+        let tex = tc
+            .create_texture_from_surface(&self.terrain)
             .unwrap();
-        self.canvas.copy(&tex, None, None).unwrap();
+        self.canvas.copy(&tex, None, Rect::new(0, 0, self.win_w, self.win_h)).unwrap();
     }
 
     // -------------------------------------------------------- projection --
@@ -404,7 +377,7 @@ impl Renderer {
         let Some(([hx, hy, hz], _)) = hit else { return };
         let dark = ColorRGB { r: 16, g: 16, b: 16 };
         let mut pts = [(0.0f32, 0.0f32); 8];
-        for (i, (ddx, ddy, ddz)) in [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1)].iter().enumerate() {
+        for (i, (ddx, ddy, ddz)) in [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1)].into_iter().enumerate() {
             match self.project(cam, hx as f32 + ddx as f32, hy as f32 + ddy as f32, hz as f32 + ddz as f32) {
                 Some(p) => pts[i] = (p.0, p.1),
                 None => return,
@@ -450,7 +423,7 @@ impl Renderer {
     /// does it in one call.
     pub fn overlay(&mut self, col: ColorRGB, a: u8) {
         self.set_alpha(col, a);
-        let _ = self.canvas.fill_rect(Rect::new(0, 0, self.win_w as i32, self.win_h as i32));
+        let _ = self.canvas.fill_rect(Rect::new(0, 0, self.win_w, self.win_h));
     }
 }
 

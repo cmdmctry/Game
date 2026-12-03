@@ -9,7 +9,7 @@
 //! - Hazard damage (lava) applies per-second with a tick accumulator.
 
 use crate::blocks::*;
-use crate::crafting::{self as inv, Inv};
+use crate::crafting::{self as inv, Inv, Stack};
 use crate::world::World;
 
 pub const GRAV: f32 = 26.0;
@@ -310,7 +310,7 @@ impl Player {
         self.x = self.spawn[0];
         self.y = self.spawn[1];
         self.z = self.spawn[2];
-        self.vx = self.vy = self.vz = 0.0;
+        self.vx = 0.0; self.vy = 0.0; self.vz = 0.0;
         self.hp = self.max_hp;
         self.alive = true;
         self.hurt_t = 0.0;

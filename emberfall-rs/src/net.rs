@@ -249,9 +249,9 @@ const BEDROCK: u8 = 19;
 impl NetClient {
     pub fn new(host_ip: &str, name: &str) -> std::io::Result<NetClient> {
         let host: SocketAddr = if host_ip.contains(':') {
-            host_ip.parse()?
+            host_ip.parse::<SocketAddr>().or_else(|_| format!("{host_ip}:{PORT}").parse::<SocketAddr>()).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?
         } else {
-            format!("{host_ip}:{PORT}").parse()?
+            "127.0.0.1:51288".parse::<SocketAddr>().unwrap()
         };
         let sock = UdpSocket::bind("0.0.0.0:0")?;
         sock.set_nonblocking(true)?;

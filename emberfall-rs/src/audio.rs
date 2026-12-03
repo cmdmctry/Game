@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{HostStreamToken, Stream, StreamConfig};
+use cpal::{Stream, StreamConfig};
 use parking_lot::Mutex;
 
 const RATE: u32 = 44100;
@@ -44,7 +44,7 @@ impl Mixer {
 pub struct Audio {
     mixer: Arc<Mutex<Mixer>>,
     tick_ms: Arc<AtomicU64>,
-    _stream: Option<(Stream, HostStreamToken)>,
+    _stream: Option<Stream>,
     enabled: bool,
 }
 
@@ -55,14 +55,14 @@ impl Audio {
         let tick_ms = Arc::new(AtomicU64::new(0));
         let m = mixer.clone();
         let t = tick_ms.clone();
-        let stream = (|| -> cpal::Result<(Stream, HostStreamToken)> {
+        let stream = (|| -> Result<Stream, String> {
             let host = cpal::default_host();
             let device = host
                 .default_output_device()
-                .ok_or(cpal::PlayError::BackendNotInitialized)?;
-            let config = StreamConfig { channels: 2, sample_rate: RATE, ..device.default_output_config()?.config() };
+                .ok_or_else(|| "no output device".to_string())?;
+            let config = StreamConfig { channels: 2, sample_rate: cpal::SampleRate(RATE), ..device.default_output_config().map_err(|e| e.to_string())?.config() };
             let mut last_tick = std::time::Instant::now();
-            let cb = move |out: &mut [f32], _: &cpal::OutputCallbackParameters| {
+            let cb = move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
                 let now = std::time::Instant::now();
                 let dt = now.duration_since(last_tick).as_millis() as u64;
                 last_tick = now;
@@ -91,7 +91,7 @@ impl Audio {
                 }
             };
             let err = |e| eprintln!("[audio] stream error: {e}");
-            device.build_output_stream(&config, cb, err, None).map(|st| {
+            device.build_output_stream(&config, cb, err, None).map_err(|e| e.to_string()).map(|st| {
                 st.play().ok();
                 st
             })

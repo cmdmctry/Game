@@ -415,7 +415,9 @@ impl World {
         if self.modified.is_empty() {
             return Vec::new();
         }
-        std::mem::take(&mut self.modified) // full re-send is idempotent on peers
+        let v = self.encode_diffs();
+        self.modified.clear();
+        v
     }
 
     // ------------------------------------------------- raycast (DDA) -----
