@@ -9,3 +9,7 @@ __pycache__/
 *.swo
 .DS_Store
 Thumbs.db
+emberfall/dist/
+emberfall/build/
+*.spec
+__pycache__/

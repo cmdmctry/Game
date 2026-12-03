@@ -78,3 +78,23 @@ emberfall/
 ```bash
 python tests/smoke_test.py   # 10 PASS expected, no display required
 ```
+
+## Building a native executable
+
+PyInstaller freezes the game into a standalone app (no Python needed to run it).
+Build it **on the OS you want to run it on** (exe → Windows, binary → Linux):
+
+```bash
+pip install pyinstaller
+pyinstaller --clean --noconfirm --windowed --name EMBERFALL \
+            --onedir --collect-submodules ember game.py
+```
+
+Output: `dist/EMBERFALL/` — launch with `EMBERFALL.exe` (Windows) or `./EMBERFALL` (Linux).
+On Windows you can just double-click `build_exe.bat`.
+
+Notes:
+- `--onedir` is used deliberately: it starts faster than `--onefile` and antivirus
+  flags one-file pygame builds less often. Zip the whole folder to share.
+- Saves/settings live in `%APPDATA%\Emberfall` (Windows), `~/Library/Application Support/Emberfall`
+  (macOS), or `~/.local/share/emberfall` (Linux) — they survive rebuilds/upgrades.
