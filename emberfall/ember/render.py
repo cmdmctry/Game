@@ -212,36 +212,43 @@ class Renderer:
         self._frame += 1
 
     def project(self, cam, wx, wy, wz):
+        """World -> screen using the SAME basis as the terrain ray march."""
         px, py, pz = cam["pos"]
         dx, dy, dz = wx - px, wy - py, wz - pz
         yaw, pitch = cam["yaw"], cam["pitch"]
         cy, sy = math.cos(yaw), math.sin(yaw)
         cp, sp = math.cos(pitch), math.sin(pitch)
-        fx, fy, fz = sy * cp, -sp, cy * cp
-        fwd = dx * fx + dy * fy + dz * fz
-        if fwd < 0.2:
+        # forward / right / up basis (matches dx,dz,dy generation in render_terrain)
+        fwd = dx * (sy * cp) + dy * (-sp) + dz * (cy * cp)
+        if fwd < 0.15:
             return None
         right = dx * cy - dz * sy
-        up = -dx * fx * (-sp) * 0 + (-(dx * sy * sp) + dy * cp + (dz * cy * sp))
+        up = (-dx * sy - dz * cy) * sp + dy * cp
         W, H = self.base_size
-        scale = (H / 2) / math.tan(math.radians(int(self.settings.get("fov", 75))) / 2)
+        tan_y = math.tan(math.radians(int(self.settings.get("fov", 75))) / 2)
+        scale = (H / 2) / tan_y
         sx = W / 2 + right / fwd * scale
         syp = H / 2 - up / fwd * scale
         return sx, syp, fwd
 
-    def draw_entity_sprite(self, cam, wx, wy, wz, color, size_blocks=0.6, outline=None):
-        p = self.project(cam, wx, wy, wz)
+    def draw_entity_sprite(self, cam, wx, wy, wz, color, size_blocks=0.6, outline=None,
+                           label=None):
+        p = self.project(cam, wx, wy + size_blocks, wz)
         if not p:
             return
         sx, sy, depth = p
         W, H = self.base_size
         if depth > _PAD - 2 or not (-100 < sx < W + 100 and -100 < sy < H + 100):
             return
-        scale = (H / 2) / math.tan(math.radians(int(self.settings.get("fov", 75))) / 2)
-        r = max(2, int(size_blocks * scale / depth))
+        tan_y = math.tan(math.radians(int(self.settings.get("fov", 75))) / 2)
+        scale = (H / 2) / tan_y
+        r = max(3, int(size_blocks * scale / depth))
         pygame.draw.circle(self.screen, color, (int(sx), int(sy)), r)
         if outline:
             pygame.draw.circle(self.screen, outline, (int(sx), int(sy)), r, 2)
+        if label and self.font and depth < 24:
+            t = self.font.render(label, True, (235, 235, 240))
+            self.screen.blit(t, (int(sx) - t.get_width() // 2, int(sy) - r - t.get_height()))
 
     def draw_selection(self, cam, hit):
         if not hit or not hit[0]:

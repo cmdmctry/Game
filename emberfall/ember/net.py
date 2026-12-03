@@ -55,75 +55,92 @@ class NetHost:
         self.sock.setblocking(False)
         self.peers: dict[tuple, Peer] = {}
         self.pending: list[list] = []      # block diffs generated this tick
+        self._seen_pending: set[tuple] = set()
         self.seq = 0
         self.started = time.time()
         self.local_state = {"pos": [0, 30, 0], "yaw": 0.0, "hp": 20, "sel": None}
         self.on_chat = None                # callback(name, text)
+        self.on_dig = None                 # callback(peer, x, y, z, bid)
+        self.on_place = None               # callback(peer, x, y, z, bid)
+        self.host_hp = 20
+
+    def queue_local_diffs(self):
+        """Host call: batch player edits made since last broadcast."""
+        for d in self.world.encode_diffs():
+            key = tuple(d)
+            if key not in self._seen_pending:
+                self._seen_pending.add(key)
+                self.pending.append(list(d))
 
     # ------------------------------------------------------------- io -----
     def poll(self):
-        buf, _ = self._recv_ready()
-        if not buf:
-            return
-        try:
-            msg = json.loads(buf)
-        except ValueError:
-            return
-        t = msg.get("t")
-        addr = msg.pop("_from", None)
-        if t == "join":
-            p = self.peers.setdefault(addr, Peer(addr, msg.get("name", "Player")))
-            p.name = msg.get("name", p.name)
-            p.last_seen = time.time()
-            self._send(addr, {"t": "welcome", "seed": self.world.seed_text,
-                              "diffs": self.world.encode_diffs(),
-                              "time": self.world_time(msg), "port": PORT})
-        elif t == "input":
-            p = self.peers.get(addr)
-            if p is None:
-                return
-            p.last_seen = time.time()
-            p.state = msg["s"]
-            for act in msg.get("acts", []):
-                self._apply_action(p, act)
-        elif t == "chat":
-            p = self.peers.get(addr)
-            name = p.name if p else "?"
-            if self.on_chat:
-                self.on_chat(name, str(msg.get("text", ""))[:120])
-        elif t == "ping":
-            p = self.peers.get(addr)
-            if p:
+        for _ in range(32):                     # drain up to 32 datagrams/tick
+            msg, addr = self._recv_ready()
+            if msg is None:
+                break
+            t = msg.get("t")
+            if t == "join":
+                p = self.peers.setdefault(addr, Peer(addr, msg.get("name", "Player")))
+                p.name = msg.get("name", p.name)
                 p.last_seen = time.time()
-
-    def world_time(self, _msg):
-        return getattr(self, "world_time_fn", lambda: 0)()
+                self._send(addr, {"t": "welcome", "seed": self.world.seed_text,
+                                  "diffs": self.world.encode_diffs(),
+                                  "time": getattr(self, "world_time_fn", lambda: 0)(),
+                                  "port": PORT})
+            elif t == "input":
+                p = self.peers.get(addr)
+                if p is None:
+                    continue
+                p.last_seen = time.time()
+                try:
+                    p.state = msg["s"]
+                except (KeyError, TypeError):
+                    continue
+                for act in msg.get("acts", []):
+                    self._apply_action(p, act)
+            elif t == "chat":
+                p = self.peers.get(addr)
+                name = p.name if p else "?"
+                if self.on_chat:
+                    self.on_chat(name, str(msg.get("text", ""))[:120])
+            elif t == "ping":
+                p = self.peers.get(addr)
+                if p:
+                    p.last_seen = time.time()
 
     def _apply_action(self, peer: Peer, act: list):
-        """act: ['dig',x,y,z] | ['place',x,y,z,bid] | ['hit',eid]"""
-        kind = act[0]
-        if kind == "dig":
-            _, x, y, z = act
-            bid = self.world.get(x, y, z)
-            if bid != 0 and bid != 19:  # not air, not bedrock
-                self.world.set(x, y, z, 0)
-                self.pending.append([x, y, z, 0])
-        elif kind == "place":
-            _, x, y, z, bid = act
-            if self.world.get(x, y, z) == 0:
-                self.world.set(x, y, z, bid)
-                self.pending.append([x, y, z, bid])
+        """act: ['dig',x,y,z] | ['place',x,y,z,bid]"""
+        try:
+            kind = act[0]
+            if kind == "dig":
+                _, x, y, z = int(act[1]), int(act[2]), int(act[3])
+                bid = self.world.get(x, y, z)
+                if bid != 0 and bid != 19:  # not air, not bedrock
+                    self.world.set(x, y, z, 0)
+                    self.pending.append([x, y, z, 0])
+                    if self.on_dig:
+                        self.on_dig(peer, x, y, z, bid)
+            elif kind == "place":
+                _, x, y, z, bid = int(act[1]), int(act[2]), int(act[3]), int(act[4])
+                if self.world.get(x, y, z) == 0:
+                    self.world.set(x, y, z, bid)
+                    self.pending.append([x, y, z, bid])
+                    if self.on_place:
+                        self.on_place(peer, x, y, z, bid)
+        except (ValueError, IndexError, TypeError):
+            pass
 
     def broadcast(self, day_time: float):
         now = time.time()
         dead = [a for a, p in self.peers.items() if now - p.last_seen > TIMEOUT]
         for a in dead:
             self.peers.pop(a, None)
+            self._seen_pending.clear()  # resync full diff set to newcomers later
         self.seq += 1
         ents = [[p.name, p.state["pos"], p.state.get("yaw", 0), p.state.get("hp", 20)]
                 for p in self.peers.values()]
         msg = {"t": "state", "seq": self.seq, "time": day_time,
-               "ents": ents, "host": [self.local_state["pos"], self.local_state["hp"]]}
+               "ents": ents, "host": [self.local_state["pos"], self.host_hp]}
         diffs, self.pending = self.pending, []
         if diffs:
             msg["d"] = diffs
@@ -172,6 +189,7 @@ class NetClient:
         self.sock.setblocking(False)
         self.sock.sendto(json.dumps({"t": "join", "name": name}).encode(), self.host)
         self.last_state = None
+        self.last_seq = -1
         self.last_recv = time.time()
         self.connected_at = time.time()
         self.remote: dict[str, list] = {}   # name -> [pos, yaw, hp]
@@ -213,23 +231,25 @@ class NetClient:
                 self.last_recv = time.time()
                 if msg.get("seq", 0) >= self.last_seq:
                     self.last_seq = msg["seq"]
-                    self.remote = {e[0]: e[1:] for e in msg.get("ents", [])}
+                    self.remote = {e[0]: e[1:] for e in msg.get("ents", []) if isinstance(e, list) and len(e) >= 2}
                     h = msg.get("host")
-                    if h:
+                    if isinstance(h, list) and h:
                         self.host_pos = h[0]
                     self.day_time = msg.get("time")
                     for d in msg.get("d", []):
-                        self.world.set(int(d[0]), int(d[1]), int(d[2]), int(d[3]))
+                        if isinstance(d, (list, tuple)) and len(d) == 4:
+                            self.world.set(int(d[0]), int(d[1]), int(d[2]), int(d[3]),
+                                           record=False)
                     updated = True
             elif t == "welcome":
                 self.last_recv = time.time()
                 self.day_time = msg.get("time")
                 for d in msg.get("diffs", []):
-                    self.world.set(int(d[0]), int(d[1]), int(d[2]), int(d[3]))
+                    if isinstance(d, (list, tuple)) and len(d) == 4:
+                        self.world.set(int(d[0]), int(d[1]), int(d[2]), int(d[3]),
+                                       record=False)
                 updated = True
         return updated
-
-    last_seq = -1
 
     @property
     def alive(self):
