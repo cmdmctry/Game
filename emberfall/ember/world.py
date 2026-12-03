@@ -121,6 +121,7 @@ class World:
         self.seed_text = text
         self.chunks: dict[tuple[int, int], Chunk] = {}
         self.modified: set[tuple[int, int, int, int]] = set()  # player edits for saves
+        self.rev = 0  # bumped on every block change so renderers can cache slabs
         r = WORLD_R
         # generate terrain for every chunk first ...
         for cx in range(-r, r + 1):
@@ -162,6 +163,7 @@ class World:
         if int(ch.blocks[lx, y, lz]) == bid:
             return False
         ch.blocks[lx, y, lz] = bid
+        self.rev += 1
         if record:
             self.modified.add((x, y, z, bid))
         self._mark_dirty(cx, cz, lx, lz)
