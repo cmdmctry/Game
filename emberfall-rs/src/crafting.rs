@@ -173,25 +173,69 @@ pub fn smelt_once(inv: &mut Inv) -> Result<String, String> {
 
 // ---------------------------------------------------------------- quests --
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
+pub enum Stat {
+    Logs,
+    Mined,
+    Placed,
+    Kills,
+    Craft(&'static str),          // recipe id crafted (e.g. "stone_pickaxe")
+    SmeltItem(&'static str),      // smelted output key ("item:iron")
+    PlaceBlock(u8),               // placed block id (torches = 18)
+    MineItem(&'static str),       // mined drop key ("item:ember")
+    KillKind(&'static str),       // mob kind killed ("hollow", "hollow_king")
+    Biome(&'static str),          // stood on biome surface ("snow")
+}
+
+impl Stat {
+    /// Stable textual form for saves / debug output.
+    pub fn as_stat_key(&self) -> String {
+        match self {
+            Stat::Logs => "logs".into(),
+            Stat::Mined => "mined".into(),
+            Stat::Placed => "placed".into(),
+            Stat::Kills => "kills".into(),
+            Stat::Craft(id) => format!("craft_{id}"),
+            Stat::SmeltItem(k) => format!("smelt_{k}"),
+            Stat::PlaceBlock(b) => format!("place_block:{b}"),
+            Stat::MineItem(k) => format!("mine_item:{k}"),
+            Stat::KillKind(k) => format!("kill_{k}"),
+            Stat::Biome(b) => (*b).to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct Quest {
     pub id: &'static str,
     pub title: &'static str,
     pub desc: &'static str,
-    pub stat: &'static str,
+    pub stat: Stat,
     pub need: u32,
     pub reward: &'static [(&'static str, u16)],
 }
 
+/// Story arc, ported from `ember/crafting.py` QUESTS (numbers kept faithful).
 pub const QUESTS: &[Quest] = &[
-    Quest { id: "punch", title: "First Blood", desc: "Slay a Hollow", stat: "kill_hollow", need: 1, reward: &[("item:apple", 2)] },
-    Quest { id: "wood", title: "Timber!", desc: "Chop 8 logs", stat: "logs", need: 8, reward: &[("item:stick", 8)] },
-    Quest { id: "craft", title: "Handmade", desc: "Craft any recipe", stat: "crafted", need: 1, reward: &[("item:coal", 4)] },
-    Quest { id: "pick", title: "Rock Bottom", desc: "Craft a stone pickaxe", stat: "craft_stone_pickaxe", need: 1, reward: &[("item:apple", 2)] },
-    Quest { id: "mine", title: "Deep Delving", desc: "Mine 40 blocks", stat: "mined", need: 40, reward: &[("item:iron_raw", 3)] },
-    Quest { id: "smelt", title: "Hot Metal", desc: "Smelt 2 iron", stat: "smelt_iron", need: 2, reward: &[("item:apple", 3)] },
-    Quest { id: "snow", title: "Cold Climb", desc: "Stand on snow", stat: "snow", need: 1, reward: &[("block:18", 6)] },
-    Quest { id: "embers", title: "Emberseeker", desc: "Mine 6 ember shards", stat: "ember", need: 6, reward: &[("item:gem", 1)] },
-    Quest { id: "blade", title: "Forged in Fire", desc: "Craft the Ember Blade", stat: "craft_ember_blade", need: 1, reward: &[("item:apple", 4)] },
-    Quest { id: "king", title: "The Hollow King", desc: "End the Hollow King", stat: "kill_king", need: 1, reward: &[] },
+    Quest { id: "logs",   title: "Kindling",      desc: "Chop 6 Emberwood logs.",                       stat: Stat::Logs, need: 6,  reward: &[("item:stick", 4)] },
+    Quest { id: "pick",   title: "Stonework",     desc: "Craft a Stone Pickaxe at a crafting table.",   stat: Stat::Craft("stone_pickaxe"), need: 1, reward: &[("block:4", 4)] },
+    Quest { id: "torch",  title: "Hearthlight",   desc: "Place 4 torches. Light keeps the Hollows out.",stat: Stat::PlaceBlock(TORCH), need: 4, reward: &[("item:coal", 4)] },
+    Quest { id: "iron",   title: "Deep Veins",    desc: "Smelt 2 iron ingots in a furnace.",            stat: Stat::SmeltItem("item:iron"), need: 2, reward: &[("item:apple", 3)] },
+    Quest { id: "embers", title: "Emberfall",     desc: "Mine 12 Ember Shards from the glowing depths.",stat: Stat::MineItem("item:ember"), need: 12, reward: &[("item:gem", 1)] },
+    Quest { id: "blade",  title: "Crownsteel",    desc: "Forge the Ember Blade: embers, gold, iron and the Heart Gem.", stat: Stat::Craft("ember_blade"), need: 1, reward: &[] },
+    Quest { id: "king",   title: "The Hollow King", desc: "Defeat the Hollow King that rises at night once you carry the Blade.", stat: Stat::KillKind("hollow_king"), need: 1, reward: &[] },
 ];
+
+/// True when this quest's completion should grant the Heart Gem max-HP bonus.
+pub fn grants_heart_gem(q: &Quest) -> bool {
+    q.reward.iter().any(|(k, _)| *k == "item:gem")
+}
+
+/// Deterministic display of required materials for UI lines.
+pub fn inputs_label(r: &Recipe) -> String {
+    r.inputs
+        .iter()
+        .map(|(k, n)| format!("{n}x {}", display_name(k)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}

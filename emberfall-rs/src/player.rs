@@ -287,7 +287,12 @@ impl Player {
         self.hp = self.max_hp;
         self.alive = true;
         self.hurt_t = 0.0;
+        self.peak_y = self.y;
         self.mining = None;
+    }
+
+    pub fn heal(&mut self, amount: f32) {
+        self.hp = (self.hp + amount).min(self.max_hp);
     }
 
     /// Eat the first food stack found; returns hearts healed (in HP points).
