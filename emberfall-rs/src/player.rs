@@ -54,6 +54,13 @@ pub struct Player {
     pub step_dist: f32,
     /// Head-bob phase (port of `player.bob`).
     pub bob: f32,
+    /// Live input flags sampled by the game loop each frame.
+    pub keys_fwd: bool,
+    pub keys_back: bool,
+    pub keys_left: bool,
+    pub keys_right: bool,
+    pub keys_jump: bool,
+    pub keys_sprint: bool,
     peak_y: f32,
     hazard_acc: f32,
 }
@@ -72,6 +79,12 @@ impl Player {
             mining: None,
             step_dist: 0.0,
             bob: 0.0,
+            keys_fwd: false,
+            keys_back: false,
+            keys_left: false,
+            keys_right: false,
+            keys_jump: false,
+            keys_sprint: false,
             peak_y: y,
             hazard_acc: 0.0,
         };

@@ -257,31 +257,30 @@ impl Renderer {
     }
 
     /// Blit the internal-res terrain surface (upscaled) onto the canvas.
+    /// The streaming texture is created once per buffer size and updated in
+    /// place each frame — no per-frame allocation or surface copies.
     pub fn present_terrain(&mut self) {
-        // Upscale path: convert the RGB24 terrain surface to a window-sized
-        // texture via `scale_texture` when a target texture exists, or blit
-        // through an intermediate streaming texture otherwise. To keep the
-        // borrow checker happy (TextureCreator borrows the canvas), we do
-        // the whole upload in one scope and store nothing across frames.
-        let staged: Vec<u8> = self.terrain.with_lock(|buf| buf.to_vec());
-
-        // Build a temporary surface that owns a copy of the staged pixels.
-        let mut owned = staged.clone();
-        let surf = Surface::from_data(
-            &mut owned,
-            self.buf_w,
-            self.buf_h,
-            PixelFormatEnum::RGB24,
-        )
-        .expect("terrain surface");
-
-        let tc = self.canvas.texture_creator();
-        let tex = tc
-            .create_texture_from_surface(&surf)
-            .expect("terrain texture");
+        let need_new = match &self.tex {
+            Some(t) => t.query().width != self.buf_w || t.query().height != self.buf_h,
+            None => true,
+        };
+        if need_new {
+            let tc = self.canvas.texture_creator();
+            self.tex = Some(
+                tc.create_texture_streaming(PixelFormatEnum::RGB24, self.buf_w, self.buf_h)
+                    .expect("streaming terrain texture"),
+            );
+        }
+        let bw = self.buf_w;
+        let bh = self.buf_h;
+        let tex = self.tex.as_mut().unwrap();
+        self.terrain.with_lock(|buf| {
+            let _ = tex.update(None, buf, (bw as usize) * 3);
+        });
+        let _ = bh;
         let _ = self
             .canvas
-            .copy(&tex, None, Rect::new(0, 0, self.win_w, self.win_h));
+            .copy(self.tex.as_ref().unwrap(), None, Rect::new(0, 0, self.win_w, self.win_h));
     }
 
     // -------------------------------------------------------- projection --
