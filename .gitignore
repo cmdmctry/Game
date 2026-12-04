@@ -1,15 +1,7 @@
-__pycache__/
-*.pyc
-.env
-.env.local
-.env.*.local
-.vscode/
-.idea/
-*.swp
-*.swo
-.DS_Store
-Thumbs.db
-emberfall/dist/
-emberfall/build/
-# *.spec  (EMBERFALL.spec is the build recipe; must be committed)
-__pycache__/
+target/
+*.rlib
+*.rmeta
+*.so
+*.a
+*.o
+*.d
